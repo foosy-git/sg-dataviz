@@ -1,14 +1,8 @@
 import { NextResponse } from 'next/server';
-import { normalizeHdbData, getHistoricalData, getHdbResaleIndexData, getHdbAnnualTrendData } from '@/lib/hdb';
-
-const API_URL = 'https://data.gov.sg/api/action/datastore_search';
-const RESOURCE_ID = 'd_8b84c4ee58e3cfc0ece0d773c8ca6abc';
+import { getAllHdbRecords, getHdbResaleIndexData, getHdbAnnualTrendData } from '@/lib/hdb';
+import { median, monthlyMedianTrend } from '@/lib/stats';
 
 export const dynamic = 'force-dynamic';
-
-let cachedCombinedRecords: any[] | null = null;
-let lastCacheTime = 0;
-const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour in-memory cache
 
 const ALLOWED_SORT_KEYS = ['month', 'resalePrice', 'floorAreaSqm', 'pricePerSqft', 'remainingLeaseYears', 'town', 'flatType'];
 
@@ -16,64 +10,16 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   
   try {
-    const now = Date.now();
-    let allRecords: any[] = [];
+    // Full dataset (2017+), cached in memory with on-disk snapshot fallback — see lib/hdb.ts.
+    const { records: dataset, fetchedAt, source } = await getAllHdbRecords();
+    let allRecords = dataset;
 
-    if (cachedCombinedRecords && (now - lastCacheTime < CACHE_TTL_MS)) {
-      allRecords = [...cachedCombinedRecords];
-    } else {
-      const historicalRecords = await getHistoricalData();
-      let recentLiveRecords: any[] = [];
-
-      // Determine the newest month present in local historical data
-      let maxHistoricalMonth = '';
-      if (historicalRecords.length > 0) {
-        for (const r of historicalRecords) {
-          if (r.month && r.month > maxHistoricalMonth) {
-            maxHistoricalMonth = r.month;
-          }
-        }
-      }
-
-      try {
-        const apiUrl = `${API_URL}?resource_id=${RESOURCE_ID}&sort=month%20desc&limit=5000`;
-        const headers: Record<string, string> = {};
-        if (process.env.DATAGOV_API_KEY) {
-          headers['api-key'] = process.env.DATAGOV_API_KEY.trim();
-        }
-
-        const response = await fetch(apiUrl, { 
-          headers, 
-          signal: AbortSignal.timeout(15000),
-          cache: 'no-store'
-        });
-
-        if (response.ok) {
-          const data = await response.json();
-          const allLiveRecords = normalizeHdbData(data.result?.records || []);
-          recentLiveRecords = maxHistoricalMonth 
-            ? allLiveRecords.filter(r => r.month > maxHistoricalMonth)
-            : allLiveRecords;
-        } else {
-          console.warn(`Data.gov.sg returned ${response.status}. Falling back to historical data.`);
-        }
-      } catch (fetchErr) {
-        console.warn('Live HDB fetch failed or timed out. Falling back to historical data:', fetchErr);
-      }
-
-      cachedCombinedRecords = [...recentLiveRecords, ...historicalRecords];
-      lastCacheTime = now;
-      allRecords = [...cachedCombinedRecords];
-    }
-
-    // Available dataset date bounds (2017-01 onwards)
+    // Available dataset date bounds (2017-01 onwards), derived from the data itself.
     const minAvailableMonth = '2017-01';
     let maxAvailableMonth = '2017-01';
-    if (allRecords.length > 0) {
-      for (const r of allRecords) {
-        if (r.month && r.month > maxAvailableMonth) {
-          maxAvailableMonth = r.month;
-        }
+    for (const r of allRecords) {
+      if (r.month && r.month > maxAvailableMonth) {
+        maxAvailableMonth = r.month;
       }
     }
 
@@ -128,34 +74,12 @@ export async function GET(request: Request) {
 
     // Aggregations
     const totalTransactions = allRecords.length;
-    let totalPrice = 0;
     let totalPsf = 0;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const trendMap: Record<string, any> = {};
     const townMap: Record<string, { town: string; prices: number[] }> = {};
     const millionDollar = [];
 
     for (const r of allRecords) {
-      totalPrice += r.resalePrice;
       totalPsf += r.pricePerSqft;
-      
-      if (!trendMap[r.month]) trendMap[r.month] = { month: r.month, volume: 0, sum: 0 };
-      trendMap[r.month].volume += 1;
-      trendMap[r.month].sum += r.resalePrice;
-
-      if (!trendMap[r.month][`${r.town}_count`]) {
-         trendMap[r.month][`${r.town}_count`] = 0;
-         trendMap[r.month][`${r.town}_sum`] = 0;
-      }
-      trendMap[r.month][`${r.town}_count`] += 1;
-      trendMap[r.month][`${r.town}_sum`] += r.resalePrice;
-
-      if (!trendMap[r.month][`${r.flatType}_count`]) {
-         trendMap[r.month][`${r.flatType}_count`] = 0;
-         trendMap[r.month][`${r.flatType}_sum`] = 0;
-      }
-      trendMap[r.month][`${r.flatType}_count`] += 1;
-      trendMap[r.month][`${r.flatType}_sum`] += r.resalePrice;
 
       if (!townMap[r.town]) townMap[r.town] = { town: r.town, prices: [] };
       townMap[r.town].prices.push(r.resalePrice);
@@ -163,29 +87,14 @@ export async function GET(request: Request) {
       if (r.resalePrice >= 1000000) millionDollar.push(r);
     }
 
-    const calcMedian = (prices: number[]) => {
-      if (prices.length === 0) return 0;
-      prices.sort((a, b) => a - b);
-      const mid = Math.floor(prices.length / 2);
-      return prices.length % 2 === 1 ? prices[mid] : Math.round((prices[mid - 1] + prices[mid]) / 2);
-    };
+    const calcMedian = median;
 
     const medianPrice = calcMedian(allRecords.map(r => r.resalePrice));
+    // Labelled "Avg PSF" in the UI, so an arithmetic mean is intentional here.
     const avgPsf = totalTransactions ? Math.round(totalPsf / totalTransactions) : 0;
 
-    const macroTrend = Object.values(trendMap)
-      .map(g => {
-         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-         const item: any = { month: g.month, medianPrice: Math.round(g.sum / g.volume), volume: g.volume };
-         for (const key of Object.keys(g)) {
-            if (key.endsWith('_count')) {
-               const townName = key.replace('_count', '');
-               item[townName] = Math.round(g[`${townName}_sum`] / g[key]);
-            }
-         }
-         return item;
-      })
-      .sort((a, b) => a.month.localeCompare(b.month));
+    // True monthly medians (overall + per town + per flat type) — AGENTS.md §5A.
+    const macroTrend = monthlyMedianTrend(allRecords);
 
     const townHeatmap = Object.values(townMap)
       .map(g => ({ 
@@ -237,6 +146,10 @@ export async function GET(request: Request) {
         dateBounds: {
           minMonth: minAvailableMonth,
           maxMonth: maxAvailableMonth
+        },
+        dataFreshness: {
+          fetchedAt: new Date(fetchedAt).toISOString(),
+          source
         }
       }
     }, {

@@ -1,7 +1,8 @@
 import COEDashboard from '@/components/transport/COEDashboard';
 import { Suspense } from 'react';
+import { fetchDatastore } from '@/lib/dataGov';
 
-const COE_API_URL = 'https://data.gov.sg/api/action/datastore_search?resource_id=d_69b3380ad7e51aff3a7dcc84eba52b8a&limit=10000';
+const COE_RESOURCE_ID = 'd_69b3380ad7e51aff3a7dcc84eba52b8a';
 
 let cachedCOEData: any[] | null = null;
 let lastCOEFetch = 0;
@@ -14,18 +15,9 @@ async function getCOEData() {
   }
 
   try {
-    const headers: Record<string, string> = {};
-    if (process.env.DATAGOV_API_KEY) {
-      headers['api-key'] = process.env.DATAGOV_API_KEY.trim();
-    }
-
-    const res = await fetch(COE_API_URL, { 
-      headers,
-      signal: AbortSignal.timeout(8000),
-      next: { revalidate: 3600 } 
-    });
-    if (!res.ok) throw new Error('Failed to fetch COE data');
-    const data = await res.json();
+    // Large payload (> 2 MB Data Cache limit), so rely on the in-memory cache above.
+    const data = await fetchDatastore(COE_RESOURCE_ID, { limit: 10000 }, { noStore: true, timeoutMs: 8000 });
+    if (!data) throw new Error('Failed to fetch COE data');
     
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     cachedCOEData = (data.result?.records || []).map((d: any) => {

@@ -60,88 +60,225 @@ export function normalizeHdbData(raw: HdbRecordRaw[]): HdbRecord[] {
 
 import fs from 'fs';
 import path from 'path';
+import Papa from 'papaparse';
+import { downloadDatasetCsv, fetchDatastoreRecords } from './dataGov';
 
-let cachedHistoricalData: HdbRecord[] | null = null;
+/* -------------------------------------------------------------------------- */
+/*  HDB resale transactions (Jan 2017 → latest)                               */
+/* -------------------------------------------------------------------------- */
+//
+// Source of truth is the full dataset CSV from data.gov.sg (initiate/poll
+// download API). It is held in memory for HDB_MEMORY_TTL_MS and persisted to
+// an on-disk snapshot so that:
+//   * a fresh VM / container self-heals on first request (no manual file copy),
+//   * restarts serve the snapshot instantly while refreshing in the background,
+//   * data.gov.sg outages fall back to the last good snapshot (+ datastore top-up).
 
-// Static fallback for historical data (for demo purposes if real files are large)
-// In a real production app, this would parse local CSVs or JSONs from the public dir
-export async function getHistoricalData(): Promise<HdbRecord[]> {
-  if (cachedHistoricalData) {
-    return cachedHistoricalData;
+export const HDB_RESALE_DATASET_ID = 'd_8b84c4ee58e3cfc0ece0d773c8ca6abc';
+const HDB_MEMORY_TTL_MS = 60 * 60 * 1000; // 1 hour
+const MIN_VALID_ROWS = 10_000; // sanity check against truncated downloads
+
+const SNAPSHOT_DIR = path.join(process.cwd(), 'data');
+const SNAPSHOT_CSV = path.join(SNAPSHOT_DIR, 'hdb-resale.csv');
+// Legacy hand-copied snapshot used before this loader existed (read-only fallback).
+const LEGACY_JSON = path.join(process.cwd(), 'public', 'hdb-data-until-aug2026-full.json');
+
+export type HdbDataSource = 'live-download' | 'snapshot' | 'legacy-snapshot' | 'datastore-topup' | 'none';
+
+interface HdbCache {
+  records: HdbRecord[];
+  fetchedAt: number;
+  source: HdbDataSource;
+}
+
+let hdbCache: HdbCache | null = null;
+let refreshInFlight: Promise<HdbCache | null> | null = null;
+
+function parseCsv(csv: string): HdbRecordRaw[] {
+  const parsed = Papa.parse<HdbRecordRaw>(csv, { header: true, skipEmptyLines: true });
+  return parsed.data.filter((r) => r && r.month && r.resale_price);
+}
+
+function maxMonth(records: { month: string }[]): string {
+  let max = '';
+  for (const r of records) if (r.month > max) max = r.month;
+  return max;
+}
+
+function readSnapshotFromDisk(): HdbCache | null {
+  const override = process.env.HDB_SNAPSHOT_PATH;
+  const candidates: { file: string; kind: 'csv' | 'json'; source: HdbDataSource }[] = [
+    ...(override ? [{ file: override, kind: override.endsWith('.json') ? 'json' as const : 'csv' as const, source: 'snapshot' as const }] : []),
+    { file: SNAPSHOT_CSV, kind: 'csv', source: 'snapshot' },
+    { file: LEGACY_JSON, kind: 'json', source: 'legacy-snapshot' },
+  ];
+
+  for (const { file, kind, source } of candidates) {
+    try {
+      if (!fs.existsSync(file)) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      const raw: HdbRecordRaw[] = kind === 'csv' ? parseCsv(text) : JSON.parse(text);
+      if (!Array.isArray(raw) || raw.length === 0) continue;
+      return {
+        records: normalizeHdbData(raw),
+        fetchedAt: fs.statSync(file).mtimeMs,
+        source,
+      };
+    } catch (err) {
+      console.error(`[hdb] failed to read snapshot ${file}:`, err);
+    }
   }
+  return null;
+}
+
+function writeSnapshotToDisk(csv: string) {
   try {
-     const filePath = path.join(process.cwd(), 'public', 'hdb-data-until-aug2026-full.json');
-     if (!fs.existsSync(filePath)) {
-       return [];
-     }
-     const fileContents = fs.readFileSync(filePath, 'utf8');
-     const raw = JSON.parse(fileContents);
-     cachedHistoricalData = normalizeHdbData(raw);
-     return cachedHistoricalData;
-  } catch (e) {
-     console.error('Error reading historical data:', e);
-     return [];
+    fs.mkdirSync(SNAPSHOT_DIR, { recursive: true });
+    const tmp = `${SNAPSHOT_CSV}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, csv, 'utf8');
+    fs.renameSync(tmp, SNAPSHOT_CSV); // atomic replace
+  } catch (err) {
+    console.warn('[hdb] could not persist snapshot (continuing with in-memory data):', err);
   }
 }
 
-let cachedResaleIndexData: HdbResaleIndexPoint[] | null = null;
+/** Fetch only months newer than `base` from the datastore API and merge them in. */
+async function topUpFromDatastore(base: HdbRecord[]): Promise<HdbRecord[]> {
+  const latestKnown = maxMonth(base);
+  const recent = await fetchDatastoreRecords<HdbRecordRaw>(
+    HDB_RESALE_DATASET_ID,
+    { sort: 'month desc', limit: 5000 },
+    { noStore: true, timeoutMs: 15_000, retries: 1 }
+  );
+  const newer = normalizeHdbData(recent).filter((r) => !latestKnown || r.month > latestKnown);
+  return newer.length ? [...newer, ...base] : base;
+}
+
+async function refreshHdbData(): Promise<HdbCache | null> {
+  const csv = await downloadDatasetCsv(HDB_RESALE_DATASET_ID);
+  if (csv) {
+    const raw = parseCsv(csv);
+    if (raw.length >= MIN_VALID_ROWS) {
+      hdbCache = { records: normalizeHdbData(raw), fetchedAt: Date.now(), source: 'live-download' };
+      writeSnapshotToDisk(csv);
+      console.info(`[hdb] refreshed ${raw.length} records (latest ${maxMonth(raw)})`);
+      return hdbCache;
+    }
+    console.warn(`[hdb] downloaded CSV looked truncated (${raw.length} rows); ignoring`);
+  }
+
+  // Full download failed: keep whatever we have, topped up with the newest months.
+  const base = hdbCache?.records ?? readSnapshotFromDisk()?.records ?? [];
+  const merged = await topUpFromDatastore(base);
+  if (merged.length === 0) return hdbCache;
+  hdbCache = {
+    records: merged,
+    // Retry the full download sooner (10 min) rather than waiting a full TTL.
+    fetchedAt: Date.now() - HDB_MEMORY_TTL_MS + 10 * 60 * 1000,
+    source: merged === base ? (hdbCache?.source ?? 'snapshot') : 'datastore-topup',
+  };
+  return hdbCache;
+}
+
+function triggerRefresh(): Promise<HdbCache | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = refreshHdbData()
+      .catch((err) => {
+        console.error('[hdb] refresh failed:', err);
+        return hdbCache;
+      })
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
+
+/**
+ * Returns every HDB resale transaction (2017+). Uses stale-while-revalidate:
+ * only the very first request on a machine with no snapshot waits for the download.
+ */
+export async function getAllHdbRecords(): Promise<{ records: HdbRecord[]; fetchedAt: number; source: HdbDataSource }> {
+  if (!hdbCache) {
+    hdbCache = readSnapshotFromDisk();
+  }
+
+  if (hdbCache) {
+    if (Date.now() - hdbCache.fetchedAt > HDB_MEMORY_TTL_MS) void triggerRefresh();
+    return hdbCache;
+  }
+
+  const fresh = await triggerRefresh();
+  return fresh ?? { records: [], fetchedAt: Date.now(), source: 'none' };
+}
+
+let cachedResaleIndexData: { data: HdbResaleIndexPoint[]; fetchedAt: number } | null = null;
 let cachedAnnualTrendData: HdbAnnualTrendPoint[] | null = null;
 
 const HDB_RPI_RESOURCE_ID = 'd_14f63e595975691e7c24a27ae4c07c79';
+const RPI_MEMORY_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours (dataset is quarterly)
 
-export async function getHdbResaleIndexData(): Promise<HdbResaleIndexPoint[]> {
-  if (cachedResaleIndexData) {
-    return cachedResaleIndexData;
-  }
-
-  // 1. Try local bundled fallback first
+function readBundledResaleIndex(): HdbResaleIndexPoint[] {
   try {
     const filePath = path.join(process.cwd(), 'public', 'hdb_resale_index.json');
     if (fs.existsSync(filePath)) {
-      const fileContents = fs.readFileSync(filePath, 'utf8');
-      cachedResaleIndexData = JSON.parse(fileContents);
-      return cachedResaleIndexData!;
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
     }
   } catch (err) {
     console.warn('Error reading local hdb_resale_index.json:', err);
   }
+  return [];
+}
 
-  // 2. If fallback not loaded, fetch from data.gov.sg
-  try {
-    const url = `https://data.gov.sg/api/action/datastore_search?resource_id=${HDB_RPI_RESOURCE_ID}&limit=1000`;
-    const res = await fetch(url, { next: { revalidate: 86400 } });
-    if (res.ok) {
-      const data = await res.json();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const records = (data.result?.records || []).sort((a: any, b: any) => a.quarter.localeCompare(b.quarter));
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      cachedResaleIndexData = records.map((r: any, idx: number) => {
-        const indexVal = parseFloat(r.index);
-        let yoy: number | null = null;
-        let qoq: number | null = null;
-        if (idx >= 4) {
-          const prevYear = parseFloat(records[idx - 4].index);
-          yoy = parseFloat((((indexVal - prevYear) / prevYear) * 100).toFixed(2));
-        }
-        if (idx >= 1) {
-          const prevQ = parseFloat(records[idx - 1].index);
-          qoq = parseFloat((((indexVal - prevQ) / prevQ) * 100).toFixed(2));
-        }
-        return {
-          quarter: r.quarter,
-          year: parseInt(r.quarter.split('-')[0], 10),
-          index: indexVal,
-          yoy,
-          qoq
-        };
-      });
-      return cachedResaleIndexData!;
-    }
-  } catch (err) {
-    console.error('Error fetching live HDB Resale Price Index:', err);
+/**
+ * Quarterly HDB Resale Price Index (1Q2009 = 100).
+ * Live data.gov.sg first (so new quarters appear automatically), falling back to
+ * the bundled `public/hdb_resale_index.json` snapshot if the API is unavailable.
+ */
+export async function getHdbResaleIndexData(): Promise<HdbResaleIndexPoint[]> {
+  if (cachedResaleIndexData && Date.now() - cachedResaleIndexData.fetchedAt < RPI_MEMORY_TTL_MS) {
+    return cachedResaleIndexData.data;
   }
 
-  return [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const raw = await fetchDatastoreRecords<any>(HDB_RPI_RESOURCE_ID, { limit: 1000 }, { revalidate: 86400 });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const records = raw.filter((r: any) => r.quarter && r.index).sort((a: any, b: any) => a.quarter.localeCompare(b.quarter));
+
+  if (records.length > 0) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const data: HdbResaleIndexPoint[] = records.map((r: any, idx: number) => {
+      const indexVal = parseFloat(r.index);
+      let yoy: number | null = null;
+      let qoq: number | null = null;
+      if (idx >= 4) {
+        const prevYear = parseFloat(records[idx - 4].index);
+        yoy = parseFloat((((indexVal - prevYear) / prevYear) * 100).toFixed(2));
+      }
+      if (idx >= 1) {
+        const prevQ = parseFloat(records[idx - 1].index);
+        qoq = parseFloat((((indexVal - prevQ) / prevQ) * 100).toFixed(2));
+      }
+      return {
+        quarter: r.quarter,
+        year: parseInt(r.quarter.split('-')[0], 10),
+        index: indexVal,
+        yoy,
+        qoq
+      };
+    });
+    cachedResaleIndexData = { data, fetchedAt: Date.now() };
+    return data;
+  }
+
+  // Live fetch failed: serve last good in-memory copy, else the bundled snapshot.
+  if (cachedResaleIndexData) return cachedResaleIndexData.data;
+  const bundled = readBundledResaleIndex();
+  if (bundled.length) {
+    // Cache briefly so we retry the live API in ~10 minutes rather than every request.
+    cachedResaleIndexData = { data: bundled, fetchedAt: Date.now() - RPI_MEMORY_TTL_MS + 10 * 60 * 1000 };
+  }
+  return bundled;
 }
 
 export function getHdbAnnualTrendData(): HdbAnnualTrendPoint[] {

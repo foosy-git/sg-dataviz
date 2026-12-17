@@ -19,7 +19,15 @@ jobs:
           cache: 'npm'
           
       - name: Install dependencies
-        run: npm install
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: 1
+        run: npm ci
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npm run lint
 
       - name: Build Next.js App
         env:
@@ -52,8 +60,8 @@ jobs:
             git reset --hard
             git pull origin main
             
-            # Install production dependencies only
-            npm install --omit=dev
+            # Install production dependencies reproducibly from lockfile
+            PUPPETEER_SKIP_DOWNLOAD=1 npm ci --omit=dev
             
             # Extract the pre-built .next folder from GitHub Actions
             rm -rf .next

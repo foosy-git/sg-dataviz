@@ -1,19 +1,17 @@
 import ClimateDashboard from '@/components/environment/ClimateDashboard';
 import { Suspense } from 'react';
+import { fetchDatastore, REVALIDATE } from '@/lib/dataGov';
 
-const TEMP_API = 'https://data.gov.sg/api/action/datastore_search?resource_id=d_755290a24afe70c8f9e8bcbf9f251573&limit=2000';
-const RAIN_API = 'https://data.gov.sg/api/action/datastore_search?resource_id=d_b16d06b83473fdfcc92ed9d37b66ba58&limit=2000';
+const TEMP_RESOURCE_ID = 'd_755290a24afe70c8f9e8bcbf9f251573';
+const RAIN_RESOURCE_ID = 'd_b16d06b83473fdfcc92ed9d37b66ba58';
 
 async function getClimateData() {
-  const [tempRes, rainRes] = await Promise.all([
-    fetch(TEMP_API, { next: { revalidate: 3600 } }),
-    fetch(RAIN_API, { next: { revalidate: 3600 } })
+  const [tempData, rainData] = await Promise.all([
+    fetchDatastore(TEMP_RESOURCE_ID, { limit: 2000 }, { revalidate: REVALIDATE.hourly }),
+    fetchDatastore(RAIN_RESOURCE_ID, { limit: 2000 }, { revalidate: REVALIDATE.hourly })
   ]);
   
-  if (!tempRes.ok || !rainRes.ok) throw new Error('Failed to fetch Climate data');
-  
-  const tempData = await tempRes.json();
-  const rainData = await rainRes.json();
+  if (!tempData?.result || !rainData?.result) throw new Error('Failed to fetch Climate data');
   
   // Merge the two datasets by 'month'
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

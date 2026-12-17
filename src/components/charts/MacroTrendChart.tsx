@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useEffect } from 'react';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend } from 'recharts';
+import { monthlyMedianTrend } from '@/lib/stats';
 
 const FLAT_TYPES_ORDER = ["1 ROOM", "2 ROOM", "3 ROOM", "4 ROOM", "5 ROOM", "EXECUTIVE", "MULTI-GENERATION"];
 const FLAT_TYPES_SET = new Set(FLAT_TYPES_ORDER);
@@ -65,54 +66,8 @@ export default function MacroTrendChart({
 
   const chartData = useMemo(() => {
     if (isAggregated) return data;
-
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const grouped = data.reduce((acc, curr) => {
-      if (!acc[curr.month]) {
-        acc[curr.month] = { month: curr.month, volume: 0, sum: 0 };
-      }
-      acc[curr.month].volume += 1;
-      acc[curr.month].sum += curr.resalePrice;
-
-      if (curr.town) {
-        const townKey = curr.town;
-        if (!acc[curr.month][`${townKey}_count`]) {
-          acc[curr.month][`${townKey}_count`] = 0;
-          acc[curr.month][`${townKey}_sum`] = 0;
-        }
-        acc[curr.month][`${townKey}_count`] += 1;
-        acc[curr.month][`${townKey}_sum`] += curr.resalePrice;
-      }
-
-      if (curr.flatType) {
-        const flatKey = curr.flatType;
-        if (!acc[curr.month][`${flatKey}_count`]) {
-          acc[curr.month][`${flatKey}_count`] = 0;
-          acc[curr.month][`${flatKey}_sum`] = 0;
-        }
-        acc[curr.month][`${flatKey}_count`] += 1;
-        acc[curr.month][`${flatKey}_sum`] += curr.resalePrice;
-      }
-
-      return acc;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }, {} as Record<string, any>);
-
-    return Object.values(grouped)
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .map((group: any) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const item: any = { month: group.month, medianPrice: Math.round(group.sum / group.volume), volume: group.volume };
-        for (const key of Object.keys(group)) {
-          if (key.endsWith('_count')) {
-            const entityName = key.replace('_count', '');
-            item[entityName] = Math.round(group[`${entityName}_sum`] / group[key]);
-          }
-        }
-        return item;
-      })
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .sort((a: any, b: any) => a.month.localeCompare(b.month));
+    // True monthly medians (overall + per town + per flat type) — AGENTS.md §5A.
+    return monthlyMedianTrend(data);
   }, [data, isAggregated]);
 
   const towns = useMemo(() => {

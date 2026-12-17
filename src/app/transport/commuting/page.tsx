@@ -2,6 +2,7 @@ import RidershipDashboard from '@/components/transport/RidershipDashboard';
 import { Metadata } from 'next';
 import ErrorState from '@/components/ui/ErrorState';
 import fallbackRidershipData from '@/data/ridershipFallback.json';
+import { fetchDatastore, REVALIDATE } from '@/lib/dataGov';
 
 export const metadata: Metadata = {
   title: 'Public Transport Ridership | SG DataViz',
@@ -10,7 +11,7 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic';
 
-const RIDERSHIP_API_URL = 'https://data.gov.sg/api/action/datastore_search?resource_id=d_75248cf2fbf340de6a746dc91ec9223c&limit=1000';
+const RIDERSHIP_RESOURCE_ID = 'd_75248cf2fbf340de6a746dc91ec9223c';
 
 interface RidershipRecord {
   year: string;
@@ -29,21 +30,9 @@ async function getRidershipData(): Promise<RidershipRecord[]> {
   }
 
   try {
-    const headers: Record<string, string> = {};
-    if (process.env.DATAGOV_API_KEY) {
-      headers['api-key'] = process.env.DATAGOV_API_KEY.trim();
-    }
+    const json = await fetchDatastore(RIDERSHIP_RESOURCE_ID, { limit: 1000 }, { revalidate: REVALIDATE.daily, timeoutMs: 8000 });
 
-    const res = await fetch(RIDERSHIP_API_URL, {
-      headers,
-      signal: AbortSignal.timeout(8000),
-      next: { revalidate: 86400 }
-    });
-
-    if (!res.ok) throw new Error(`Failed to fetch ridership dataset: HTTP ${res.status}`);
-    const json = await res.json();
-
-    if (!json.success || !Array.isArray(json.result?.records) || json.result.records.length === 0) {
+    if (!json || !Array.isArray(json.result?.records) || json.result.records.length === 0) {
       throw new Error('Invalid or empty records from ridership Datastore API');
     }
 

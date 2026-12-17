@@ -1,68 +1,57 @@
 import { format, parseISO } from 'date-fns';
+import { fetchDatastore, REVALIDATE } from './dataGov';
+
+// Neutral fallback used only before a dataset's latest date has been fetched at least once.
+const FALLBACK_LABEL = 'Live';
 
 // In-memory cache of the latest known dates for each dataset.
 // Updated dynamically whenever fresh data is successfully retrieved from data.gov.sg.
 const lastKnownDates: Record<string, string> = {
-  income: 'Latest: 2025',
-  birth: 'Latest: 2025',
-  hdb: 'Latest: Sep 2026',
-  coe: 'Latest: Sep 2026',
-  ges: 'Latest: 2024',
-  climate: 'Latest: Aug 2026',
-  employment: 'Latest: 2026',
-  transport: 'Latest: 2024'
+  income: FALLBACK_LABEL,
+  birth: FALLBACK_LABEL,
+  hdb: FALLBACK_LABEL,
+  coe: FALLBACK_LABEL,
+  ges: FALLBACK_LABEL,
+  climate: FALLBACK_LABEL,
+  employment: FALLBACK_LABEL,
+  transport: FALLBACK_LABEL
 };
 
-// Revalidate every 15 minutes (900 seconds) in Next.js Data Cache
-const REVALIDATE_INTERVAL = 900;
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function safeFetchDatastore(resourceId: string, queryParams: string = ''): Promise<any> {
-  const url = `https://data.gov.sg/api/action/datastore_search?resource_id=${resourceId}&${queryParams}`;
-  const headers: Record<string, string> = process.env.DATAGOV_API_KEY 
-    ? { 'api-key': process.env.DATAGOV_API_KEY.trim() } 
-    : {};
-
-  try {
-    const res = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(6000),
-      next: { revalidate: REVALIDATE_INTERVAL }
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    return json?.success ? json : null;
-  } catch {
-    return null;
-  }
-}
+const CACHE_TTL_MS = REVALIDATE.fifteenMinutes * 1000;
+let lastFetchedAt = 0;
 
 export async function fetchDatasetDates() {
+  if (lastFetchedAt > 0 && Date.now() - lastFetchedAt < CACHE_TTL_MS) {
+    return { ...lastKnownDates };
+  }
+
+  const opts = { revalidate: REVALIDATE.fifteenMinutes, timeoutMs: 6000, retries: 1 };
+
   try {
     const [income, birth, coe, ges, climate, employment, transport, hdb] = await Promise.all([
       // 1. Household Income: Sort by Dollar (year) descending
-      safeFetchDatastore('d_c74ebe613db891d25e4836aaf98d7a47', 'limit=1&sort=Dollar%20desc'),
+      fetchDatastore('d_c74ebe613db891d25e4836aaf98d7a47', { limit: 1, sort: 'Dollar desc' }, opts),
       
-      // 2. Birth Rates (TFR): Has year columns (e.g. 1960, ..., 2025)
-      safeFetchDatastore('d_e39eeaeadb571c0d0725ef1eec48d166', 'limit=1'),
+      // 2. Birth Rates (TFR): Has year columns (e.g. 1960, ..., latest)
+      fetchDatastore('d_e39eeaeadb571c0d0725ef1eec48d166', { limit: 1 }, opts),
       
       // 3. COE Bidding: Sort by month descending
-      safeFetchDatastore('d_69b3380ad7e51aff3a7dcc84eba52b8a', 'limit=1&sort=month%20desc'),
+      fetchDatastore('d_69b3380ad7e51aff3a7dcc84eba52b8a', { limit: 1, sort: 'month desc' }, opts),
       
       // 4. Graduate Employment (GES): Sort by year descending
-      safeFetchDatastore('d_3c55210de27fcccda2ed0c63fdd2b352', 'limit=1&sort=year%20desc'),
+      fetchDatastore('d_3c55210de27fcccda2ed0c63fdd2b352', { limit: 1, sort: 'year desc' }, opts),
       
       // 5. Climate Surface Air Temperature: Sort by month descending
-      safeFetchDatastore('d_755290a24afe70c8f9e8bcbf9f251573', 'limit=1&sort=month%20desc'),
+      fetchDatastore('d_755290a24afe70c8f9e8bcbf9f251573', { limit: 1, sort: 'month desc' }, opts),
       
-      // 6. Resident Employment & Labour: Has year columns (e.g. 1992, ..., 2026)
-      safeFetchDatastore('d_285a079d823a1cc22dffb9cac325f81a', 'limit=1'),
+      // 6. Resident Employment & Labour: Has year columns (e.g. 1992, ..., latest)
+      fetchDatastore('d_285a079d823a1cc22dffb9cac325f81a', { limit: 1 }, opts),
       
       // 7. Public Transport Ridership: Sort by year descending
-      safeFetchDatastore('d_75248cf2fbf340de6a746dc91ec9223c', 'limit=1&sort=year%20desc'),
+      fetchDatastore('d_75248cf2fbf340de6a746dc91ec9223c', { limit: 1, sort: 'year desc' }, opts),
       
       // 8. HDB Resale Transactions: Sort by month descending
-      safeFetchDatastore('d_8b84c4ee58e3cfc0ece0d773c8ca6abc', 'limit=1&sort=month%20desc')
+      fetchDatastore('d_8b84c4ee58e3cfc0ece0d773c8ca6abc', { limit: 1, sort: 'month desc' }, opts)
     ]);
 
     // Format helpers
@@ -125,6 +114,10 @@ export async function fetchDatasetDates() {
     const hdbMonth = formatMonth(hdb?.result?.records?.[0]?.month);
     if (hdbMonth) {
       lastKnownDates.hdb = hdbMonth;
+    }
+
+    if ([income, birth, coe, ges, climate, employment, transport, hdb].some(Boolean)) {
+      lastFetchedAt = Date.now();
     }
 
     return { ...lastKnownDates };
