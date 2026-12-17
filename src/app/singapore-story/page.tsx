@@ -2,6 +2,7 @@ import SingaporeStoryDashboard from '@/components/story/SingaporeStoryDashboard'
 import fs from 'fs';
 import path from 'path';
 import ErrorState from '@/components/ui/ErrorState';
+import { dataGovFetchJson } from '@/lib/dataGov';
 
 const HISTORICAL_COE: Record<number, number> = {
   2000: 38981, 2001: 27099, 2002: 30948, 2003: 28755, 2004: 25181,
@@ -14,23 +15,11 @@ let cachedTimelineData: any[] | null = null;
 let lastTimelineFetch = 0;
 const TIMELINE_CACHE_TTL = 3600 * 1000; // 1 hour cache
 
-async function fetchDatastore(url: string, headers: Record<string, string>): Promise<any[]> {
-  try {
-    const res = await fetch(url, {
-      headers,
-      signal: AbortSignal.timeout(10000),
-      next: { revalidate: 86400 }
-    });
-    if (!res.ok) {
-      console.warn(`Datastore fetch ${url} returned ${res.status}`);
-      return [];
-    }
-    const json = await res.json();
-    return json.result?.records || [];
-  } catch (err) {
-    console.warn(`Datastore fetch failed for ${url}:`, err);
-    return [];
-  }
+async function fetchDatastore(url: string): Promise<any[]> {
+  // Several of these payloads exceed the 2 MB Next.js Data Cache limit, so bypass it
+  // and rely on the page-level in-memory cache (TIMELINE_CACHE_TTL) instead.
+  const json = await dataGovFetchJson<{ result?: { records?: any[] } }>(url, { noStore: true, timeoutMs: 10000 });
+  return json?.result?.records || [];
 }
 
 export default async function SingaporeStoryPage() {
@@ -44,18 +33,13 @@ export default async function SingaporeStoryPage() {
   }
 
   try {
-    const headers: Record<string, string> = {};
-    if (process.env.DATAGOV_API_KEY) {
-      headers['api-key'] = process.env.DATAGOV_API_KEY.trim();
-    }
-
     const [birthData, incomeData, coeData, climateData, unempData, hdbLiveData] = await Promise.all([
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_e39eeaeadb571c0d0725ef1eec48d166&limit=100', headers),
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_c74ebe613db891d25e4836aaf98d7a47&limit=100', headers),
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_69b3380ad7e51aff3a7dcc84eba52b8a&limit=50000', headers),
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_755290a24afe70c8f9e8bcbf9f251573&limit=10000', headers),
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_285a079d823a1cc22dffb9cac325f81a&limit=10', headers),
-      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_8b84c4ee58e3cfc0ece0d773c8ca6abc&sort=month%20desc&limit=10000', headers)
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_e39eeaeadb571c0d0725ef1eec48d166&limit=100'),
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_c74ebe613db891d25e4836aaf98d7a47&limit=100'),
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_69b3380ad7e51aff3a7dcc84eba52b8a&limit=50000'),
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_755290a24afe70c8f9e8bcbf9f251573&limit=10000'),
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_285a079d823a1cc22dffb9cac325f81a&limit=10'),
+      fetchDatastore('https://data.gov.sg/api/action/datastore_search?resource_id=d_8b84c4ee58e3cfc0ece0d773c8ca6abc&sort=month%20desc&limit=10000')
     ]);
 
     const hdbAvgDataPath = path.join(process.cwd(), 'public', 'hdb_historical_avg.json');

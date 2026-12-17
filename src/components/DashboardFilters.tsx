@@ -52,8 +52,15 @@ export default function DashboardFilters({
   search,
   setSearch,
   minAvailableMonth = '2017-01',
-  maxAvailableMonth = '2026-10'
+  maxAvailableMonth: maxAvailableMonthProp
 }: DashboardFiltersProps) {
+  const maxAvailableMonth = maxAvailableMonthProp || new Date().toISOString().slice(0, 7);
+
+  const presetStartMonth = (yearsBack: number) => {
+    const [yStr, mStr] = maxAvailableMonth.split('-');
+    const candidate = `${Number(yStr) - yearsBack}-${mStr}`;
+    return candidate < minAvailableMonth ? minAvailableMonth : candidate;
+  };
 
   const [localSearch, setLocalSearch] = useState(search);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
@@ -195,21 +202,21 @@ export default function DashboardFilters({
                   <span className="text-[11px] text-[#243324]/50">Presets:</span>
                   <button
                     type="button"
-                    onClick={() => { setStartMonth('2025-09'); setEndMonth(maxAvailableMonth); }}
+                    onClick={() => { setStartMonth(presetStartMonth(1)); setEndMonth(maxAvailableMonth); }}
                     className="text-[11px] px-2 py-0.5 rounded border border-[#243324]/15 bg-white/70 hover:bg-[#E8DCC4]/40 text-[#243324] transition-colors cursor-pointer"
                   >
                     Past 1Y
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setStartMonth('2023-09'); setEndMonth(maxAvailableMonth); }}
+                    onClick={() => { setStartMonth(presetStartMonth(3)); setEndMonth(maxAvailableMonth); }}
                     className="text-[11px] px-2 py-0.5 rounded border border-[#243324]/15 bg-white/70 hover:bg-[#E8DCC4]/40 text-[#243324] transition-colors cursor-pointer"
                   >
                     Past 3Y
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setStartMonth('2021-09'); setEndMonth(maxAvailableMonth); }}
+                    onClick={() => { setStartMonth(presetStartMonth(5)); setEndMonth(maxAvailableMonth); }}
                     className="text-[11px] px-2 py-0.5 rounded border border-[#243324]/15 bg-white/70 hover:bg-[#E8DCC4]/40 text-[#243324] transition-colors cursor-pointer"
                   >
                     Past 5Y

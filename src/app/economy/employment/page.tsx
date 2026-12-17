@@ -2,6 +2,7 @@ import EmploymentDashboard from '@/components/economy/EmploymentDashboard';
 import { Metadata } from 'next';
 import ErrorState from '@/components/ui/ErrorState';
 import { buildEmploymentDataset } from '@/lib/employmentData';
+import { fetchDatastore, REVALIDATE } from '@/lib/dataGov';
 
 export const metadata: Metadata = {
   title: 'Resident Employment & Labour | SG DataViz',
@@ -12,10 +13,9 @@ export const dynamic = 'force-dynamic';
 
 export default async function EmploymentPage() {
   try {
-    const unempRes = await fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_285a079d823a1cc22dffb9cac325f81a&limit=100', { next: { revalidate: 86400 } });
-    if (!unempRes.ok) throw new Error('Failed to fetch employment data');
+    const unempData = await fetchDatastore('d_285a079d823a1cc22dffb9cac325f81a', { limit: 100 }, { revalidate: REVALIDATE.daily });
+    if (!unempData) throw new Error('Failed to fetch employment data');
     
-    const unempData = await unempRes.json();
     const rawUnemp = unempData.result?.records || [];
     
     const residentSeries = rawUnemp.find((r: any) => r.DataSeries && r.DataSeries.includes('Resident Unemployment Rate'));

@@ -1,26 +1,16 @@
 import BirthRatesDashboard from '@/components/demographics/BirthRatesDashboard';
-
- // Cache for 24 hours
+import { fetchDatastoreRecords, REVALIDATE } from '@/lib/dataGov';
 
 export const dynamic = 'force-dynamic';
 
 export default async function BirthRatesPage() {
-  let fertilityRaw = [];
-  let marriageAgeRaw = [];
-
-  try {
-    const [res1, res2] = await Promise.all([
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_e39eeaeadb571c0d0725ef1eec48d166&limit=50', { next: { revalidate: 86400 } }),
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_48bab86448603efe0a6f0fcd6aa545b6&limit=10', { next: { revalidate: 86400 } })
-    ]);
-    const j1 = await res1.json();
-    const j2 = await res2.json();
-    
-    fertilityRaw = j1?.result?.records || [];
-    marriageAgeRaw = j2?.result?.records || [];
-  } catch(e) {
-    console.error('Failed to fetch demographic data', e);
-  }
+  // Annual series: cache upstream responses for 24 hours.
+  const opts = { revalidate: REVALIDATE.daily };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [fertilityRaw, marriageAgeRaw]: [any[], any[]] = await Promise.all([
+    fetchDatastoreRecords('d_e39eeaeadb571c0d0725ef1eec48d166', { limit: 50 }, opts),
+    fetchDatastoreRecords('d_48bab86448603efe0a6f0fcd6aa545b6', { limit: 10 }, opts)
+  ]);
 
   const yearDataMap = new Map();
 

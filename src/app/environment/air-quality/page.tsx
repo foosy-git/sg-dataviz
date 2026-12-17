@@ -1,18 +1,16 @@
 import AirQualityDashboard from '@/components/environment/AirQualityDashboard';
 import { Suspense } from 'react';
+import { dataGovFetchJson, REVALIDATE } from '@/lib/dataGov';
 
 const PSI_API = 'https://api.data.gov.sg/v1/environment/psi';
 const PM25_API = 'https://api.data.gov.sg/v1/environment/pm25';
 
 export const dynamic = 'force-dynamic';
-export const revalidate = 0;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type EnvApiResponse = { items?: any[] };
 
 async function getAirQualityData() {
-  const fetchOpts = { 
-    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) SGDataViz' }, 
-    cache: 'no-store' as const
-  };
-
   const now = new Date();
   const sgTime = new Date(now.getTime() + 8 * 60 * 60 * 1000);
   const dateStrs: string[] = [];
@@ -20,13 +18,21 @@ async function getAirQualityData() {
     const d = new Date(sgTime.getTime() - i * 24 * 60 * 60 * 1000);
     dateStrs.push(d.toISOString().split('T')[0]);
   }
+  const todayStr = dateStrs[dateStrs.length - 1];
   
   try {
+    // Past days are immutable (cache 24h); today updates hourly (cache 5m).
+    const optsFor = (ds: string) => ({
+      revalidate: ds === todayStr ? 300 : REVALIDATE.daily,
+      timeoutMs: 8000,
+      retries: 1,
+    });
+
     const psiPromises = dateStrs.map(ds => 
-      fetch(`${PSI_API}?date=${ds}`, fetchOpts).then(r => r.ok ? r.json() : null).catch(() => null)
+      dataGovFetchJson<EnvApiResponse>(`${PSI_API}?date=${ds}`, optsFor(ds))
     );
     const pm25Promises = dateStrs.map(ds => 
-      fetch(`${PM25_API}?date=${ds}`, fetchOpts).then(r => r.ok ? r.json() : null).catch(() => null)
+      dataGovFetchJson<EnvApiResponse>(`${PM25_API}?date=${ds}`, optsFor(ds))
     );
 
     const [psiResults, pm25Results] = await Promise.all([

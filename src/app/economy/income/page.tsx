@@ -1,6 +1,7 @@
 import IncomeDashboard from '@/components/economy/IncomeDashboard';
 import { Metadata } from 'next';
 import ErrorState from '@/components/ui/ErrorState';
+import { fetchDatastore, REVALIDATE } from '@/lib/dataGov';
 
 export const metadata: Metadata = {
   title: 'Household Income & Wealth | SG DataViz',
@@ -13,21 +14,17 @@ export const dynamic = 'force-dynamic';
 
 export default async function HouseholdIncomePage() {
   try {
-    const [medianRes, decileRes, cpiRes, dwellingRes] = await Promise.all([
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_c74ebe613db891d25e4836aaf98d7a47&limit=100'),
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_b37bc6f05c76337ad51aefddf0b7c888&limit=100'),
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_b7c2e74824c179995d15d73eac845ba1&limit=500'),
-      fetch('https://data.gov.sg/api/action/datastore_search?resource_id=d_ce5d8bb5c34f6b78b5b2f1fab09ccbce&limit=100')
+    const opts = { revalidate: REVALIDATE.daily };
+    const [medianData, decileData, cpiData, dwellingData] = await Promise.all([
+      fetchDatastore('d_c74ebe613db891d25e4836aaf98d7a47', { limit: 100 }, opts),
+      fetchDatastore('d_b37bc6f05c76337ad51aefddf0b7c888', { limit: 100 }, opts),
+      fetchDatastore('d_b7c2e74824c179995d15d73eac845ba1', { limit: 500 }, opts),
+      fetchDatastore('d_ce5d8bb5c34f6b78b5b2f1fab09ccbce', { limit: 100 }, opts)
     ]);
 
-    if (!medianRes.ok || !decileRes.ok || !cpiRes.ok || !dwellingRes.ok) {
+    if (!medianData || !decileData || !cpiData || !dwellingData) {
       return <ErrorState />;
     }
-
-    const medianData = await medianRes.json();
-    const decileData = await decileRes.json();
-    const cpiData = await cpiRes.json();
-    const dwellingData = await dwellingRes.json();
 
     const rawMedians = medianData.result?.records || [];
     const rawDeciles = decileData.result?.records || [];

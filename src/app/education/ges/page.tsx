@@ -1,23 +1,16 @@
 import GESDashboard from '@/components/education/GESDashboard';
-
-
- // Cache for 24 hours
+import { fetchDatastoreRecords, REVALIDATE } from '@/lib/dataGov';
 
 export const dynamic = 'force-dynamic';
 
 export default async function GESPage() {
-  const GES_API_URL = 'https://data.gov.sg/api/action/datastore_search?resource_id=d_3c55210de27fcccda2ed0c63fdd2b352&limit=5000';
-  let rawData = [];
-  
-  try {
-    const res = await fetch(GES_API_URL, { next: { revalidate: 86400 } });
-    const json = await res.json();
-    if (json.success && json.result && json.result.records) {
-      rawData = json.result.records;
-    }
-  } catch (e) {
-    console.error('Failed to fetch GES data:', e);
-  }
+  // Annual survey: cache upstream response for 24 hours in the Next.js Data Cache.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rawData: any[] = await fetchDatastoreRecords(
+    'd_3c55210de27fcccda2ed0c63fdd2b352',
+    { limit: 5000 },
+    { revalidate: REVALIDATE.daily }
+  );
 
   // Parse numeric fields
   const data = rawData.map((d: any) => {

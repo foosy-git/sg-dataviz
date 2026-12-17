@@ -6,7 +6,6 @@ import { fetchDatasetDates } from '@/lib/fetchDates';
 import VersionBadge from '@/components/ui/VersionBadge';
 
 export const dynamic = 'force-dynamic';
-export const revalidate = 0;
 
 export default async function Home() {
   const dates = await fetchDatasetDates();
