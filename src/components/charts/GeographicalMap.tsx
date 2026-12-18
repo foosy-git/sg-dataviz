@@ -7,12 +7,24 @@ import { Card, CardContent } from '@/components/ui/card';
 // Mapping dataset town names to GeoJSON planning area names (if different)
 const TOWN_MAP: Record<string, string> = {
   "KALLANG/WHAMPOA": "KALLANG",
-  "CENTRAL AREA": "DOWNTOWN CORE", // Often HDB maps this to Downtown Core or Outram
+  "CENTRAL AREA": "DOWNTOWN CORE",
 };
 
+// Colorblind-safe sequential warm botanical -> terracotta palette
+const PALETTE = ['#e8f0e8', '#b7d3be', '#e5c687', '#d98a4e', '#a83c2b'];
+
+function formatShortDollar(v: number): string {
+  if (!Number.isFinite(v)) return '$0';
+  return v >= 1_000_000 ? `$${(v / 1_000_000).toFixed(2)}M` : `$${Math.round(v / 1000)}k`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function GeographicalMap({ data }: { data: any[] }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [geoData, setGeoData] = useState<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [hoveredTown, setHoveredTown] = useState<any>(null);
+  const [showLabels, setShowLabels] = useState<boolean>(false);
 
   useEffect(() => {
     fetch('/sg.geojson')
@@ -28,34 +40,51 @@ export default function GeographicalMap({ data }: { data: any[] }) {
     return map;
   }, [data]);
 
-  const minPrice = Math.min(...data.map(d => d.medianPrice), Infinity) === Infinity ? 0 : Math.min(...data.map(d => d.medianPrice));
-  const maxPrice = Math.max(...data.map(d => d.medianPrice), -Infinity) === -Infinity ? 1 : Math.max(...data.map(d => d.medianPrice));
+  // 5-bucket quantile thresholds with real dollar labels
+  const { thresholds, getColor } = useMemo(() => {
+    const prices = data
+      .map(d => Number(d.medianPrice))
+      .filter(p => Number.isFinite(p) && p > 0)
+      .sort((a, b) => a - b);
 
-  const getColor = (price: number) => {
-    if (minPrice === maxPrice) return '#16a34a';
-    const ratio = (price - minPrice) / (maxPrice - minPrice);
-    if (ratio < 0.5) {
-      const r = ratio * 2;
-      const red = Math.round(22 + (212 * r));
-      const green = Math.round(163 - (5 * r));
-      const blue = Math.round(74 - (66 * r));
-      return `rgb(${red}, ${green}, ${blue})`;
-    } else {
-      const r = (ratio - 0.5) * 2;
-      const red = Math.round(234 + (5 * r));
-      const green = Math.round(179 - (111 * r));
-      const blue = Math.round(8 - (0 * r));
-      return `rgb(${red}, ${green}, ${blue})`;
+    if (prices.length < 5) {
+      return {
+        thresholds: null as number[] | null,
+        getColor: () => PALETTE[2],
+      };
     }
-  };
+
+    const q = (p: number) => prices[Math.min(prices.length - 1, Math.floor(p * prices.length))];
+    const t = [q(0.2), q(0.4), q(0.6), q(0.8)];
+
+    const fn = (price: number) => {
+      if (price <= t[0]) return PALETTE[0];
+      if (price <= t[1]) return PALETTE[1];
+      if (price <= t[2]) return PALETTE[2];
+      if (price <= t[3]) return PALETTE[3];
+      return PALETTE[4];
+    };
+
+    return { thresholds: t, getColor: fn };
+  }, [data]);
 
   if (!data || data.length === 0) {
     return <div className="h-[450px] w-full flex items-center justify-center text-[#243324]/50 bg-[#e0f2fe]/40 rounded-xl">No data available for map.</div>;
   }
 
   return (
-    <div className="w-full relative bg-[#e0f2fe]/40 rounded-xl overflow-hidden border border-[#243324]/5 p-2 md:p-4">
-      <div className="relative w-full h-[340px] sm:h-[480px] md:h-[600px] flex items-center justify-center">
+    <div className="w-full relative bg-[#eef6f8]/70 rounded-xl overflow-hidden border border-[#243324]/10 p-2 md:p-4">
+      <div className="flex items-center justify-between px-2 pb-2 text-xs text-[#243324]/65">
+        <span>Hover or tap a town to view its median resale price &amp; volume</span>
+        <button
+          type="button"
+          onClick={() => setShowLabels((v) => !v)}
+          className="px-2.5 py-1 rounded-md border border-[#243324]/15 bg-white/80 hover:bg-white text-[#243324] font-medium transition-colors"
+        >
+          {showLabels ? 'Hide Town Labels' : 'Show Town Labels'}
+        </button>
+      </div>
+      <div className="relative w-full h-[340px] sm:h-[480px] md:h-[580px] flex items-center justify-center">
         {!geoData && (
           <div className="animate-pulse text-[#243324]/50">Loading Map...</div>
         )}
@@ -78,14 +107,13 @@ export default function GeographicalMap({ data }: { data: any[] }) {
                   // Try to find the matching town in our dataset
                   let matchedTown = chartData.get(geoName);
                   if (!matchedTown) {
-                    // Try reverse mapping
                     const mappedName = Object.keys(TOWN_MAP).find(k => TOWN_MAP[k] === geoName);
                     if (mappedName) {
                       matchedTown = chartData.get(mappedName);
                     }
                   }
 
-                  const fillColor = matchedTown ? getColor(matchedTown.medianPrice) : "#e2e8f0";
+                  const fillColor = matchedTown ? getColor(matchedTown.medianPrice) : "#e5e7eb";
                   const centroid = geoCentroid(geo);
 
                   return (
@@ -94,14 +122,15 @@ export default function GeographicalMap({ data }: { data: any[] }) {
                         geography={geo}
                         fill={fillColor}
                         stroke="#ffffff"
-                        strokeWidth={0.5}
+                        strokeWidth={0.6}
                         style={{
                           default: { outline: "none" },
-                          hover: { fill: "#94a3b8", outline: "none", cursor: 'pointer' },
+                          hover: { fill: "#243324", outline: "none", cursor: matchedTown ? 'pointer' : 'default' },
                           pressed: { outline: "none" },
                         }}
                         onClick={() => {
                           if (matchedTown) {
+                            // eslint-disable-next-line @typescript-eslint/no-explicit-any
                             setHoveredTown((prev: any) => prev?.fullTown === matchedTown.fullTown ? null : matchedTown);
                           }
                         }}
@@ -112,14 +141,23 @@ export default function GeographicalMap({ data }: { data: any[] }) {
                           setHoveredTown(null);
                         }}
                       />
-                      {/* Only draw marker/text if we have data for this town */}
-                      {matchedTown && (
+                      {showLabels && matchedTown && (
                         <Marker coordinates={centroid}>
-                          <circle r={2.5} fill="#ffffff" stroke="#243324" strokeWidth={0.5} />
+                          <circle r={2} fill="#ffffff" stroke="#243324" strokeWidth={0.6} />
                           <text
                             textAnchor="middle"
-                            y={-6}
-                            style={{ fontFamily: "inherit", fontSize: "7px", fill: "#243324", fontWeight: 600, pointerEvents: 'none' }}
+                            y={-5}
+                            style={{
+                              fontFamily: "inherit",
+                              fontSize: "6.5px",
+                              fill: "#1F2B1D",
+                              fontWeight: 700,
+                              pointerEvents: 'none',
+                              paintOrder: 'stroke',
+                              stroke: '#ffffff',
+                              strokeWidth: '2px',
+                              strokeLinejoin: 'round',
+                            }}
                           >
                             {matchedTown.fullTown}
                           </text>
@@ -142,9 +180,10 @@ export default function GeographicalMap({ data }: { data: any[] }) {
               transition={{ duration: 0.15 }}
               className="absolute bottom-2 left-2 right-2 sm:bottom-auto sm:top-4 sm:left-4 sm:right-auto z-30 pointer-events-auto"
             >
-              <Card className="shadow-lg border-[#243324]/10 bg-white/95 backdrop-blur-sm min-w-[200px]">
+              <Card className="shadow-lg border-[#243324]/15 bg-white/95 backdrop-blur-sm min-w-[205px]">
                 <CardContent className="p-3 sm:p-4 space-y-1.5 sm:space-y-2 relative">
                   <button 
+                    type="button"
                     onClick={() => setHoveredTown(null)}
                     className="sm:hidden absolute top-2 right-2 text-[#243324]/40 hover:text-[#243324] text-xs p-1"
                     aria-label="Close details"
@@ -174,23 +213,32 @@ export default function GeographicalMap({ data }: { data: any[] }) {
           )}
         </AnimatePresence>
 
-        {/* Legend */}
-        <div className="absolute top-2 right-2 sm:top-auto sm:bottom-4 sm:right-4 bg-white/95 backdrop-blur-md p-2 sm:p-3 rounded-xl border border-[#243324]/10 shadow-sm pointer-events-none z-20">
-          <div className="text-[9px] sm:text-[10px] font-semibold text-[#243324]/60 uppercase tracking-wider mb-1 sm:mb-2">Median Price</div>
-          <div className="flex sm:flex-col gap-2 sm:gap-1.5">
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#16a34a]"></div>
-              <span className="text-[11px] sm:text-xs text-[#243324]/80 font-medium">Lower</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#eab308]"></div>
-              <span className="text-[11px] sm:text-xs text-[#243324]/80 font-medium">Mid</span>
-            </div>
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              <div className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#ea580c]"></div>
-              <span className="text-[11px] sm:text-xs text-[#243324]/80 font-medium">Higher</span>
-            </div>
+        {/* Quantitative Colorblind-Safe Quantile Legend */}
+        <div className="absolute top-2 right-2 sm:top-auto sm:bottom-4 sm:right-4 bg-white/95 backdrop-blur-md p-2.5 sm:p-3 rounded-xl border border-[#243324]/10 shadow-sm pointer-events-none z-20">
+          <div className="text-[9px] sm:text-[10px] font-semibold text-[#243324]/65 uppercase tracking-wider mb-1.5">
+            Median Resale Price
           </div>
+          {thresholds ? (
+            <div className="space-y-1">
+              {[
+                { color: PALETTE[0], label: `≤ ${formatShortDollar(thresholds[0])}` },
+                { color: PALETTE[1], label: `${formatShortDollar(thresholds[0])} – ${formatShortDollar(thresholds[1])}` },
+                { color: PALETTE[2], label: `${formatShortDollar(thresholds[1])} – ${formatShortDollar(thresholds[2])}` },
+                { color: PALETTE[3], label: `${formatShortDollar(thresholds[2])} – ${formatShortDollar(thresholds[3])}` },
+                { color: PALETTE[4], label: `> ${formatShortDollar(thresholds[3])}` },
+              ].map((b) => (
+                <div key={b.label} className="flex items-center gap-2 text-[11px] text-[#243324]/80">
+                  <span className="w-3 h-3 rounded-sm border border-[#243324]/15 flex-shrink-0" style={{ backgroundColor: b.color }} />
+                  <span className="font-mono">{b.label}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5 text-[11px] text-[#243324]/80">
+              <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: PALETTE[2] }} />
+              <span>Selected town(s)</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

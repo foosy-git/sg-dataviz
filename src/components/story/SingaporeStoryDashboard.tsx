@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useMemo, useEffect } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { motion } from 'framer-motion';
-import { Wallet, Building2, Car, Leaf, LineChart as LineChartIcon, Play, Pause, TrendingUp, Users, ArrowLeft } from 'lucide-react';
-import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip as RechartsTooltip, ReferenceDot } from 'recharts';
+import { Wallet, Building2, Car, Leaf, LineChart as LineChartIcon, Play, Pause, TrendingUp, Users, ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ReferenceDot, ReferenceLine, Legend } from 'recharts';
 import Link from 'next/link';
 import DashboardNav from '@/components/ui/DashboardNav';
 
@@ -16,7 +16,15 @@ export interface TimelineYearData {
   hdbPrice: number | null;
   temperature: number | null;
   unemployment: number | null;
+  population?: number | null;
 }
+
+const STORY_MILESTONES = [
+  { year: 2003, label: 'SARS' },
+  { year: 2008, label: 'GFC' },
+  { year: 2013, label: 'TDSR' },
+  { year: 2020, label: 'COVID-19' },
+];
 
 interface Props {
   initialData: TimelineYearData[];
@@ -29,7 +37,26 @@ export default function SingaporeStoryDashboard({ initialData }: Props) {
   const initialYear = years.includes(2025) ? 2025 : maxYear;
   
   const [currentYear, setCurrentYear] = useState<number>(initialYear);
+  const [baseYear, setBaseYear] = useState<number>(2000);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  const indexedComparisonData = useMemo(() => {
+    const baseRow = initialData.find((d) => d.year === baseYear) ?? initialData[0];
+    if (!baseRow) return [];
+    const indexOf = (val: number | null | undefined, baseVal: number | null | undefined) => {
+      if (!val || !baseVal || baseVal === 0) return null;
+      return Number(((val / baseVal) * 100).toFixed(1));
+    };
+    return initialData
+      .filter((d) => d.year >= baseYear)
+      .map((d) => ({
+        year: d.year,
+        incomeIdx: indexOf(d.medianIncome, baseRow.medianIncome),
+        hdbIdx: indexOf(d.hdbPrice, baseRow.hdbPrice),
+        popIdx: indexOf(d.population, baseRow.population),
+        tfrIdx: indexOf(d.birthRate, baseRow.birthRate),
+      }));
+  }, [initialData, baseYear]);
 
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -309,6 +336,96 @@ export default function SingaporeStoryDashboard({ initialData }: Props) {
             </CardContent>
           </Card>
         </div>
+
+        {/* Indexed Multi-Indicator Divergence Chart (Base Year = 100) */}
+        {indexedComparisonData.length > 0 && (
+          <Card className="bg-white border-[#243324]/10 shadow-sm mb-8">
+            <CardHeader className="pb-4 border-b border-[#243324]/5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="font-serif text-2xl text-[#1F2B1D]">
+                    Indexed Trajectory Comparison ({baseYear} = 100)
+                  </CardTitle>
+                  <CardDescription className="text-sm sm:text-base text-[#243324]/70 mt-1">
+                    Compare how Household Income, HDB Resale Prices, Total Population, and Fertility Rate evolved relative to a shared base year.
+                  </CardDescription>
+                </div>
+                <div className="inline-flex bg-[#243324]/5 p-1 rounded-lg w-fit">
+                  {[2000, 2010, 2015, 2020].map((yr) => (
+                    <button
+                      key={yr}
+                      type="button"
+                      onClick={() => setBaseYear(yr)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                        baseYear === yr ? 'bg-[#1F2B1D] text-[#FBF9F5]' : 'text-[#243324]/70 hover:text-[#243324]'
+                      }`}
+                    >
+                      Base {yr}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div className="h-[380px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={indexedComparisonData} margin={{ top: 20, right: 24, left: 10, bottom: 16 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#243324" opacity={0.1} vertical={false} />
+                    <XAxis dataKey="year" tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }} tickLine={false} axisLine={false} />
+                    <YAxis
+                      domain={['auto', 'auto']}
+                      tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }}
+                      tickLine={false}
+                      axisLine={false}
+                    />
+                    <ReferenceLine y={100} stroke="#243324" strokeDasharray="4 4" strokeOpacity={0.35} />
+                    {STORY_MILESTONES.filter((m) => m.year >= baseYear).map((m) => (
+                      <ReferenceLine
+                        key={m.year}
+                        x={m.year}
+                        stroke="#243324"
+                        strokeDasharray="3 3"
+                        strokeOpacity={0.3}
+                        label={{ value: m.label, position: 'insideTopRight', fill: '#243324', fontSize: 10, opacity: 0.7 }}
+                      />
+                    ))}
+                    <RechartsTooltip
+                      contentStyle={{ backgroundColor: '#FBF9F5', borderColor: 'rgba(36,51,36,0.15)', borderRadius: '8px', fontSize: '12px' }}
+                      formatter={(val: unknown, name: unknown) => {
+                        const n = Number(val);
+                        const diff = n - 100;
+                        return [`${n.toFixed(1)} (${diff >= 0 ? '+' : ''}${diff.toFixed(1)}% vs ${baseYear})`, String(name)];
+                      }}
+                    />
+                    <Legend wrapperStyle={{ paddingTop: '14px' }} />
+                    <Line type="monotone" dataKey="incomeIdx" name="Median Income" stroke="#d97706" strokeWidth={2.5} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="hdbIdx" name="HDB Resale Price" stroke="#059669" strokeWidth={2.5} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="popIdx" name="Total Population" stroke="#3b6998" strokeWidth={2.5} dot={false} connectNulls />
+                    <Line type="monotone" dataKey="tfrIdx" name="Total Fertility Rate" stroke="#e11d48" strokeWidth={2.5} dot={false} connectNulls />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="mt-4 pt-4 border-t border-[#243324]/10 flex flex-wrap gap-2 text-xs">
+                {[
+                  { label: 'Population & Ageing', href: '/demographics/population' },
+                  { label: 'Income & Cost of Living', href: '/economy/income' },
+                  { label: 'HDB Horizon', href: '/hdb' },
+                  { label: 'Birth Rates & TFR', href: '/demographics/birth-rates' },
+                  { label: 'COE Bidding', href: '/transport/coe' },
+                ].map((link) => (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FBF9F5] border border-[#243324]/15 text-[#243324] hover:bg-[#E8DCC4]/50 transition-colors font-medium"
+                  >
+                    {link.label}
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   );

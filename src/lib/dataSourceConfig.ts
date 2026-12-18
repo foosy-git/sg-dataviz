@@ -59,6 +59,11 @@ export const DATA_SOURCES: Record<string, DataSourceMetadata> = {
         id: 'd_b7c2e74824c179995d15d73eac845ba1'
       },
       {
+        name: 'Consumer Price Index (CPI, 2024 Base Year, Monthly)',
+        url: 'https://data.gov.sg/datasets/d_bdaff844e3ef89d39fceb962ff8f0791/view',
+        id: 'd_bdaff844e3ef89d39fceb962ff8f0791'
+      },
+      {
         name: 'Household Income by Dwelling Type',
         url: 'https://data.gov.sg/datasets/d_ce5d8bb5c34f6b78b5b2f1fab09ccbce/view',
         id: 'd_ce5d8bb5c34f6b78b5b2f1fab09ccbce'
@@ -105,6 +110,40 @@ export const DATA_SOURCES: Record<string, DataSourceMetadata> = {
         name: 'Median Age at First Marriage',
         url: 'https://data.gov.sg/datasets/d_48bab86448603efe0a6f0fcd6aa545b6/view',
         id: 'd_48bab86448603efe0a6f0fcd6aa545b6'
+      }
+    ]
+  },
+  population: {
+    title: 'Population, Ageing & Spatial Demographics',
+    agency: 'Singapore Department of Statistics (DOS)',
+    datasetName: 'Indicators On Population, Annual',
+    datasetId: 'd_3d227e5d9fdec73f3bcadce671c333a6',
+    url: 'https://data.gov.sg/datasets/d_3d227e5d9fdec73f3bcadce671c333a6/view',
+    retrievalSummary:
+      'Harmonized live from five official SingStat datasets on data.gov.sg covering total population indicators (1950–present), resident age-sex-ethnic pyramids (1957–present), elderly society metrics, life expectancy, and General Household Survey 2025 planning area totals.',
+    generationSummary:
+      'Constructs animated male/female age-cohort pyramids, Citizen/PR/Non-Resident stacks, UN Aged/Super-Aged thresholds, old-age support ratios, and quantile choropleth maps with interpolated median ages by URA planning area.',
+    frequency: 'Annual Publication',
+    additionalSources: [
+      {
+        name: 'Singapore Residents by Age Group, Ethnic Group & Sex (Annual)',
+        url: 'https://data.gov.sg/datasets/d_3cf667d761b4bdc6d4d3d3aeec37dea5/view',
+        id: 'd_3cf667d761b4bdc6d4d3d3aeec37dea5'
+      },
+      {
+        name: 'Key Indicators On The Elderly (Annual)',
+        url: 'https://data.gov.sg/datasets/d_dd380a87c84d7bf73e1ca050b176370f/view',
+        id: 'd_dd380a87c84d7bf73e1ca050b176370f'
+      },
+      {
+        name: 'Life Expectancy By Sex (Annual)',
+        url: 'https://data.gov.sg/datasets/d_af61b90018b8fabecabe8e93950e0223/view',
+        id: 'd_af61b90018b8fabecabe8e93950e0223'
+      },
+      {
+        name: 'Resident Population by Planning Area, Age Group & Sex (GHS 2025)',
+        url: 'https://data.gov.sg/datasets/d_c5001956eb3cba0d6805f7c28f53d4db/view',
+        id: 'd_c5001956eb3cba0d6805f7c28f53d4db'
       }
     ]
   },

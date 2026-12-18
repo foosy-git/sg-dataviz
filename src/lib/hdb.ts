@@ -60,7 +60,6 @@ export function normalizeHdbData(raw: HdbRecordRaw[]): HdbRecord[] {
 
 import fs from 'fs';
 import path from 'path';
-import Papa from 'papaparse';
 import { downloadDatasetCsv, fetchDatastoreRecords } from './dataGov';
 
 /* -------------------------------------------------------------------------- */
@@ -94,9 +93,135 @@ interface HdbCache {
 let hdbCache: HdbCache | null = null;
 let refreshInFlight: Promise<HdbCache | null> | null = null;
 
-function parseCsv(csv: string): HdbRecordRaw[] {
-  const parsed = Papa.parse<HdbRecordRaw>(csv, { header: true, skipEmptyLines: true });
-  return parsed.data.filter((r) => r && r.month && r.resale_price);
+function parseRemainingLease(rawLease: string | number | undefined, transactionYear: number, leaseCommenceDate: number): number {
+  if (rawLease !== undefined && rawLease !== null && rawLease !== '') {
+    const leaseStr = String(rawLease).toLowerCase();
+    const yearsMatch = leaseStr.match(/(\d+)\s*year/);
+    const monthsMatch = leaseStr.match(/(\d+)\s*month/);
+    if (yearsMatch) {
+      let yrs = parseInt(yearsMatch[1], 10);
+      if (monthsMatch) yrs += parseInt(monthsMatch[1], 10) / 12;
+      return yrs;
+    }
+    const asNum = Number(leaseStr);
+    if (!isNaN(asNum)) return asNum;
+  }
+  return 99 - (transactionYear - leaseCommenceDate);
+}
+
+function splitCsvLine(line: string): string[] {
+  if (!line.includes('"')) return line.split(',');
+  const fields: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      fields.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  fields.push(cur);
+  return fields;
+}
+
+/**
+ * Single-pass CSV → HdbRecord[] parser with string interning.
+ * Avoids allocating an intermediate 200k-object raw array so the full 2017+
+ * dataset fits comfortably inside Cloud Run's 512 MiB memory limit.
+ */
+function parseCsvToRecords(csv: string): HdbRecord[] {
+  const len = csv.length;
+  const lineEnd = csv.indexOf('\n');
+  if (lineEnd === -1) return [];
+
+  const headerLine = csv.slice(0, lineEnd).replace(/\r$/, '').replace(/^\uFEFF/, '');
+  const headers = splitCsvLine(headerLine).map((h) => h.trim());
+  const col = (name: string) => headers.indexOf(name);
+
+  const iMonth = col('month');
+  const iTown = col('town');
+  const iFlatType = col('flat_type');
+  const iBlock = col('block');
+  const iStreet = col('street_name');
+  const iStorey = col('storey_range');
+  const iArea = col('floor_area_sqm');
+  const iModel = col('flat_model');
+  const iLeaseStart = col('lease_commence_date');
+  const iRemLease = col('remaining_lease');
+  const iPrice = col('resale_price');
+
+  if (iMonth === -1 || iPrice === -1) return [];
+
+  const pool = new Map<string, string>();
+  const intern = (s: string): string => {
+    const existing = pool.get(s);
+    if (existing !== undefined) return existing;
+    pool.set(s, s);
+    return s;
+  };
+
+  const records: HdbRecord[] = [];
+  let pos = lineEnd + 1;
+  let index = 0;
+
+  while (pos < len) {
+    let next = csv.indexOf('\n', pos);
+    if (next === -1) next = len;
+    const end = next > pos && csv.charCodeAt(next - 1) === 13 ? next - 1 : next;
+    if (end > pos) {
+      const cols = splitCsvLine(csv.slice(pos, end));
+      const monthRaw = cols[iMonth];
+      const priceRaw = cols[iPrice];
+      if (monthRaw && priceRaw) {
+        const floorAreaSqm = Number(cols[iArea]);
+        const resalePrice = Number(priceRaw);
+        const leaseCommenceDate = Number(cols[iLeaseStart]);
+        const transactionYear = parseInt(monthRaw.slice(0, 4), 10);
+        const remainingLeaseYears = parseRemainingLease(
+          iRemLease !== -1 ? cols[iRemLease] : undefined,
+          transactionYear,
+          leaseCommenceDate
+        );
+        const floorAreaSqft = floorAreaSqm * SQM_TO_SQFT;
+
+        records.push({
+          id: String(index++),
+          month: intern(monthRaw),
+          year: transactionYear,
+          town: intern(cols[iTown] || ''),
+          flatType: intern(cols[iFlatType] || ''),
+          block: intern(cols[iBlock] || ''),
+          streetName: intern(cols[iStreet] || ''),
+          storeyRange: intern(cols[iStorey] || ''),
+          floorAreaSqm,
+          floorAreaSqft,
+          flatModel: intern(cols[iModel] || ''),
+          leaseCommenceDate,
+          remainingLeaseYears,
+          resalePrice,
+          pricePerSqm: resalePrice / floorAreaSqm,
+          pricePerSqft: resalePrice / floorAreaSqft,
+        });
+      }
+    }
+    pos = next + 1;
+  }
+
+  return records;
 }
 
 function maxMonth(records: { month: string }[]): string {
@@ -117,10 +242,12 @@ function readSnapshotFromDisk(): HdbCache | null {
     try {
       if (!fs.existsSync(file)) continue;
       const text = fs.readFileSync(file, 'utf8');
-      const raw: HdbRecordRaw[] = kind === 'csv' ? parseCsv(text) : JSON.parse(text);
-      if (!Array.isArray(raw) || raw.length === 0) continue;
+      const records: HdbRecord[] = kind === 'csv'
+        ? parseCsvToRecords(text)
+        : normalizeHdbData(JSON.parse(text) as HdbRecordRaw[]);
+      if (!Array.isArray(records) || records.length === 0) continue;
       return {
-        records: normalizeHdbData(raw),
+        records,
         fetchedAt: fs.statSync(file).mtimeMs,
         source,
       };
@@ -132,6 +259,9 @@ function readSnapshotFromDisk(): HdbCache | null {
 }
 
 function writeSnapshotToDisk(csv: string) {
+  // On Cloud Run, the container filesystem is in-memory tmpfs; writing a ~30 MB
+  // CSV snapshot there consumes RAM against the 512 MiB container limit.
+  if (process.env.K_SERVICE) return;
   try {
     fs.mkdirSync(SNAPSHOT_DIR, { recursive: true });
     const tmp = `${SNAPSHOT_CSV}.${process.pid}.tmp`;
@@ -157,14 +287,14 @@ async function topUpFromDatastore(base: HdbRecord[]): Promise<HdbRecord[]> {
 async function refreshHdbData(): Promise<HdbCache | null> {
   const csv = await downloadDatasetCsv(HDB_RESALE_DATASET_ID);
   if (csv) {
-    const raw = parseCsv(csv);
-    if (raw.length >= MIN_VALID_ROWS) {
-      hdbCache = { records: normalizeHdbData(raw), fetchedAt: Date.now(), source: 'live-download' };
+    const records = parseCsvToRecords(csv);
+    if (records.length >= MIN_VALID_ROWS) {
+      hdbCache = { records, fetchedAt: Date.now(), source: 'live-download' };
       writeSnapshotToDisk(csv);
-      console.info(`[hdb] refreshed ${raw.length} records (latest ${maxMonth(raw)})`);
+      console.info(`[hdb] refreshed ${records.length} records (latest ${maxMonth(records)})`);
       return hdbCache;
     }
-    console.warn(`[hdb] downloaded CSV looked truncated (${raw.length} rows); ignoring`);
+    console.warn(`[hdb] downloaded CSV looked truncated (${records.length} rows); ignoring`);
   }
 
   // Full download failed: keep whatever we have, topped up with the newest months.

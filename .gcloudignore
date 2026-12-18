@@ -1,0 +1,14 @@
+.git/
+.github/
+.env
+.env*
+.venv/
+venv/
+__pycache__/
+*.pyc
+/node_modules/
+.next/cache/
+node_modules/.cache/
+.cache/
+*.log
+COE_Result_*.pdf

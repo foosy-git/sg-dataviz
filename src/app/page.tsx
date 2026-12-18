@@ -1,19 +1,49 @@
 import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardTitle } from '@/components/ui/card';
-import { Building2, Train, Leaf, ArrowRight, LineChart, GraduationCap, Car, Baby, Wallet, Wind } from 'lucide-react';
+import { Building2, Train, Leaf, ArrowRight, LineChart, GraduationCap, Car, Baby, Wallet, Wind, Users } from 'lucide-react';
 import DashboardNav from '@/components/ui/DashboardNav';
 import { fetchDatasetDates } from '@/lib/fetchDates';
+import { fetchNationalSnapshot } from '@/lib/homeSnapshot';
 import VersionBadge from '@/components/ui/VersionBadge';
 
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
-  const dates = await fetchDatasetDates();
+  const [dates, snapshot] = await Promise.all([
+    fetchDatasetDates(),
+    fetchNationalSnapshot(),
+  ]);
   const dashboards = [
+    // --- DEMOGRAPHICS & LIVING ---
+    {
+      title: 'Population & Ageing Atlas',
+      description: 'Total population composition, animated age-sex pyramids (1960–present), super-aged milestones, life expectancy, and GHS 2025 town map.',
+      icon: Users,
+      href: '/demographics/population',
+      status: dates.population,
+      color: 'bg-teal-600/10 text-teal-800',
+    },
+    {
+      title: 'Birth Rates & Fertility',
+      description: 'Analyze Singapore\'s historical fertility trends, marriage ages, and ethnic breakdowns from 1960 onwards.',
+      icon: Baby,
+      href: '/demographics/birth-rates',
+      status: dates.birth,
+      color: 'bg-rose-500/10 text-rose-700',
+    },
+    {
+      title: 'HDB Horizon',
+      description: 'National resale price index, macro YoY trends, and interactive estate transaction explorer.',
+      icon: Building2,
+      href: '/hdb',
+      status: dates.hdb,
+      color: 'bg-emerald-500/10 text-emerald-700',
+    },
+
     // --- ECONOMY & CAREERS ---
     {
-      title: 'Household Income & Wealth',
-      description: 'Analyze Singapore\'s household income trends, median vs average earnings, and the wealth gap.',
+      title: 'Household Income & Cost of Living',
+      description: 'Median vs average earnings, D10/D1 wealth gap, HDB price-to-income affordability, and 2024-base CPI inflation breakdown.',
       icon: Wallet,
       href: '/economy/income',
       status: dates.income,
@@ -34,24 +64,6 @@ export default async function Home() {
       href: '/education/ges',
       status: dates.ges,
       color: 'bg-indigo-500/10 text-indigo-700',
-    },
-
-    // --- LIVING & DEMOGRAPHICS ---
-    {
-      title: 'HDB Horizon',
-      description: 'National resale price index, macro YoY trends, and interactive estate transaction explorer.',
-      icon: Building2,
-      href: '/hdb',
-      status: dates.hdb,
-      color: 'bg-emerald-500/10 text-emerald-700',
-    },
-    {
-      title: 'Birth Rates & Fertility',
-      description: 'Analyze Singapore\'s historical fertility trends and demographic shifts from 1960 onwards.',
-      icon: Baby,
-      href: '/demographics/birth-rates',
-      status: dates.birth,
-      color: 'bg-rose-500/10 text-rose-700',
     },
 
     // --- TRANSPORT ---
@@ -83,7 +95,7 @@ export default async function Home() {
     },
     {
       title: 'Climate Change & Weather',
-      description: 'Track Singapore\'s rising surface temperatures, historical rainfall patterns, and long-term climate shifts.',
+      description: 'Track Singapore\'s rising surface temperatures, anomaly baselines, historical rainfall patterns, and long-term climate shifts.',
       icon: Leaf,
       href: '/environment/climate',
       status: dates.climate,
@@ -106,7 +118,7 @@ export default async function Home() {
       </header>
 
       {/* Hero Section */}
-      <section className="relative pt-16 sm:pt-20 md:pt-24 pb-12 sm:pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
+      <section className="relative pt-14 sm:pt-18 md:pt-20 pb-10 sm:pb-12 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto text-center">
         {/* Merlion Background - Constrained to top area */}
         <div 
           className="absolute inset-x-0 top-0 h-[400px] pointer-events-none z-0" 
@@ -119,27 +131,27 @@ export default async function Home() {
             mixBlendMode: 'multiply'
           }}
         />
-        <div className="relative z-10 space-y-6 mb-12 mt-4 sm:mt-8">
+        <div className="relative z-10 space-y-6 mb-10 mt-2 sm:mt-6">
           <h1 className="font-serif text-3xl sm:text-5xl md:text-7xl tracking-tight text-[#1F2B1D] max-w-4xl mx-auto leading-tight">
             Unlock the story of Singapore through open data.
           </h1>
           <p className="text-base sm:text-lg md:text-xl text-[#243324]/70 max-w-4xl mx-auto font-light leading-relaxed">
             A centralized portal for interactive visualizations built on public datasets from data.gov.sg. 
-            Explore trends, uncover insights, and understand the nation.
+            Explore demographics, economy, housing, and national statistics.
           </p>
         </div>
         
         {/* Featured Banner */}
-        <div className="relative z-10 max-w-4xl mx-auto">
+        <div className="relative z-10 max-w-5xl mx-auto">
           <Link href="/singapore-story">
             <Card className="bg-[#1F2B1D] text-[#FBF9F5] border-none shadow-xl hover:-translate-y-1 transition-transform overflow-hidden group">
-              <CardContent className="p-6 sm:p-8 md:p-12 flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
+              <CardContent className="p-6 sm:p-8 md:p-10 flex flex-col md:flex-row items-center justify-between gap-6 relative z-10">
                 <div className="text-left space-y-2">
                   <h2 className="font-serif text-3xl md:text-4xl font-medium tracking-tight">The Singapore Story</h2>
-                  <p className="text-[#FBF9F5]/70 text-lg">A unified, interactive timeline tracing Singapore across various indicators.</p>
+                  <p className="text-[#FBF9F5]/75 text-base sm:text-lg">A unified, interactive timeline &amp; indexed comparison tracing Singapore across key national indicators.</p>
                 </div>
-                <div className="flex-shrink-0 flex items-center justify-center w-16 h-16 rounded-full bg-[#FBF9F5]/10 group-hover:bg-[#FBF9F5]/20 transition-colors">
-                  <ArrowRight className="w-8 h-8" />
+                <div className="flex-shrink-0 flex items-center justify-center w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-[#FBF9F5]/10 group-hover:bg-[#FBF9F5]/20 transition-colors">
+                  <ArrowRight className="w-7 h-7 sm:w-8 sm:h-8" />
                 </div>
               </CardContent>
             </Card>
@@ -147,8 +159,64 @@ export default async function Home() {
         </div>
       </section>
 
+      {/* Singapore at a Glance — Live Macro Snapshot */}
+      {snapshot.length > 0 && (
+        <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto pb-12">
+          <div className="flex items-baseline justify-between mb-4">
+            <h2 className="font-serif text-xl sm:text-2xl text-[#1F2B1D] tracking-tight">
+              Singapore at a Glance
+            </h2>
+            <span className="text-xs font-sans uppercase tracking-wider text-[#243324]/55">
+              Live Official Indicators • data.gov.sg
+            </span>
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+            {snapshot.map((m) => (
+              <Link key={m.id} href={m.href} className="group">
+                <Card className="h-full bg-white border-[#243324]/10 shadow-sm hover:shadow-md hover:border-[#243324]/25 transition-all">
+                  <CardContent className="p-4 flex flex-col justify-between h-full">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#243324]/60 leading-snug">
+                      {m.label}
+                    </div>
+                    <div className="mt-2">
+                      <div className="text-2xl sm:text-3xl font-serif font-medium text-[#1F2B1D] group-hover:text-emerald-800 transition-colors">
+                        {m.value}
+                      </div>
+                      {m.deltaText && (
+                        <div
+                          className={`text-xs font-mono font-medium mt-1 ${
+                            m.deltaTone === 'positive'
+                              ? 'text-emerald-700'
+                              : m.deltaTone === 'negative'
+                              ? 'text-rose-700'
+                              : 'text-[#243324]/65'
+                          }`}
+                        >
+                          {m.deltaText}
+                        </div>
+                      )}
+                      <div className="text-[11px] text-[#243324]/55 mt-1 leading-tight">
+                        {m.sublabel}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Dashboard Grid */}
       <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto pb-24">
+        <div className="flex items-baseline justify-between mb-4">
+          <h2 className="font-serif text-xl sm:text-2xl text-[#1F2B1D] tracking-tight">
+            Explore Dashboards
+          </h2>
+          <span className="text-xs font-sans text-[#243324]/55">
+            {dashboards.length} interactive modules
+          </span>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-6 gap-6">
           {dashboards.map((dashboard, i) => (
             <Link key={i} href={dashboard.href} className={`group md:col-span-3 lg:col-span-2 ${dashboard.href === '#' ? 'pointer-events-none' : ''}`}>

@@ -9,14 +9,14 @@ import { DATA_SOURCES } from '@/lib/dataSourceConfig';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
-  BarChart, Bar, Cell
+  BarChart, Bar, Cell, ComposedChart, ReferenceLine
 } from 'recharts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default function ClimateDashboard({ initialData }: { initialData: any[] }) {
   
-  // Calculate Yearly Averages to smooth out the noise of seasonal months
-  const yearlyData = useMemo(() => {
+  // Calculate Yearly Averages + 1981-2010 WMO reference baseline anomaly & 10-year rolling average
+  const { yearlyData, baselineTemp } = useMemo(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const map = new Map<string, any>();
     
@@ -36,14 +36,34 @@ export default function ClimateDashboard({ initialData }: { initialData: any[] }
       }
     });
     
-    return Array.from(map.values()).map(entry => ({
-      year: entry.year,
-      avg_temp: entry.count_temp > 0 ? Number((entry.sum_temp / entry.count_temp).toFixed(2)) : null,
-      avg_rain: entry.count_rain > 0 ? Number((entry.sum_rain / entry.count_rain).toFixed(2)) : null,
-      total_rain: entry.count_rain > 0 ? Number(entry.sum_rain.toFixed(2)) : null,
-      monthCount: entry.count_rain,
-      isPartial: entry.count_rain > 0 && entry.count_rain < 12,
-    })).filter(d => Number(d.year) >= 1980); // Filter from 1980 onwards for a modern view
+    const base = Array.from(map.values())
+      .map(entry => ({
+        year: entry.year,
+        avg_temp: entry.count_temp > 0 ? Number((entry.sum_temp / entry.count_temp).toFixed(2)) : null,
+        avg_rain: entry.count_rain > 0 ? Number((entry.sum_rain / entry.count_rain).toFixed(2)) : null,
+        total_rain: entry.count_rain > 0 ? Number(entry.sum_rain.toFixed(2)) : null,
+        monthCount: entry.count_rain,
+        isPartial: entry.count_rain > 0 && entry.count_rain < 12,
+      }))
+      .filter(d => Number(d.year) >= 1980)
+      .sort((a, b) => Number(a.year) - Number(b.year));
+
+    const refYears = base.filter(d => Number(d.year) >= 1981 && Number(d.year) <= 2010 && d.avg_temp !== null);
+    const refMean = refYears.length > 0
+      ? Number((refYears.reduce((s, d) => s + (d.avg_temp as number), 0) / refYears.length).toFixed(2))
+      : 27.6;
+
+    const enriched = base.map((d, idx) => {
+      const windowSlice = base.slice(Math.max(0, idx - 9), idx + 1).filter(x => x.avg_temp !== null);
+      const ma10 = windowSlice.length >= 3
+        ? Number((windowSlice.reduce((s, x) => s + (x.avg_temp as number), 0) / windowSlice.length).toFixed(2))
+        : null;
+      const anomaly = d.avg_temp !== null ? Number((d.avg_temp - refMean).toFixed(2)) : null;
+      const ma10Anomaly = ma10 !== null ? Number((ma10 - refMean).toFixed(2)) : null;
+      return { ...d, tempAnomaly: anomaly, ma10Anomaly };
+    });
+
+    return { yearlyData: enriched, baselineTemp: refMean };
   }, [initialData]);
 
   // Seasonal Reality Check (Averages by Month)
@@ -229,6 +249,60 @@ export default function ClimateDashboard({ initialData }: { initialData: any[] }
                       activeDot={{ r: 6 }}
                     />
                   </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Temperature Anomaly vs 1981-2010 Baseline */}
+          <Card className="bg-white border-[#243324]/5 shadow-sm overflow-hidden flex flex-col">
+            <CardHeader className="border-b border-[#243324]/5 bg-amber-50/30 pb-4">
+              <CardTitle className="font-serif text-xl text-[#243324]">
+                Temperature Anomaly vs. 1981–2010 Baseline ({baselineTemp}°C)
+              </CardTitle>
+              <CardDescription>
+                Annual departure (°C) from the 30-year WMO climate normal with 10-year rolling trendline — isolates long-term warming from El Niño noise.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="p-6">
+              <div style={{ height: 360, width: '100%' }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={yearlyData} margin={{ top: 20, right: 30, left: 16, bottom: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#24332410" />
+                    <XAxis dataKey="year" axisLine={false} tickLine={false} tick={{ fontSize: 12, fill: '#24332480' }} minTickGap={4} />
+                    <YAxis
+                      axisLine={false}
+                      tickLine={false}
+                      tick={{ fontSize: 12, fill: '#24332480' }}
+                      tickFormatter={(v: number) => `${v > 0 ? '+' : ''}${v}°C`}
+                    />
+                    <ReferenceLine y={0} stroke="#243324" strokeOpacity={0.4} />
+                    <Tooltip
+                      contentStyle={{ borderRadius: '8px', border: '1px solid rgba(36,51,36,0.12)', backgroundColor: '#FBF9F5' }}
+                      formatter={(val: unknown, name: unknown) => {
+                        const n = Number(val);
+                        return [`${n > 0 ? '+' : ''}${n.toFixed(2)}°C`, String(name)];
+                      }}
+                    />
+                    <Legend wrapperStyle={{ paddingTop: '12px' }} />
+                    <Bar dataKey="tempAnomaly" name="Annual Anomaly (°C)" radius={[3, 3, 0, 0]}>
+                      {yearlyData.map((entry) => (
+                        <Cell
+                          key={entry.year}
+                          fill={(entry.tempAnomaly ?? 0) >= 0 ? '#d9534f' : '#3b82f6'}
+                          fillOpacity={0.82}
+                        />
+                      ))}
+                    </Bar>
+                    <Line
+                      type="monotone"
+                      dataKey="ma10Anomaly"
+                      name="10-Year Rolling Trend"
+                      stroke="#1F2B1D"
+                      strokeWidth={2.5}
+                      dot={false}
+                    />
+                  </ComposedChart>
                 </ResponsiveContainer>
               </div>
             </CardContent>

@@ -27,6 +27,7 @@ export const DASHBOARD_LINKS = [
   { href: '/economy/income', label: 'Income & Wages', icon: DollarSign, desc: 'Household income & inequality' },
   { href: '/economy/employment', label: 'Employment & Labor', icon: TrendingUp, desc: 'Resident unemployment rate trends' },
   { href: '/education/ges', label: 'Graduate Employment', icon: GraduationCap, desc: 'University degrees & starting pay' },
+  { href: '/demographics/population', label: 'Population & Ageing', icon: Users, desc: 'Pyramids, ageing & town atlas' },
   { href: '/demographics/birth-rates', label: 'Birth Rates & TFR', icon: Users, desc: 'Demographics & fertility trends' },
   { href: '/transport/coe', label: 'COE Bidding', icon: Car, desc: 'Vehicle quota premiums & quotas' },
   { href: '/transport/commuting', label: 'Public Transport', icon: Train, desc: 'Bus & MRT ridership volumes' },

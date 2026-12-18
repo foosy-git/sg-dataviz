@@ -2,13 +2,19 @@
 
 import { useMemo, useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
+import { LineChart, Line, BarChart, Bar, Cell, ReferenceLine, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend } from 'recharts';
 import Link from 'next/link';
-import { TrendingUp, TrendingDown, DollarSign, Users, Wallet, ArrowLeft } from 'lucide-react';
+import { TrendingUp, TrendingDown, DollarSign, Users, Wallet, ArrowLeft, Download } from 'lucide-react';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import DashboardNav from '@/components/ui/DashboardNav';
 import DataSourcePopover from '@/components/ui/DataSourcePopover';
 import { DATA_SOURCES } from '@/lib/dataSourceConfig';
+
+export interface CpiCategoryPoint {
+  category: string;
+  index2024: number;
+  yoyPct: number;
+}
 
 export interface IncomeRecord {
   year: string;
@@ -16,6 +22,9 @@ export interface IncomeRecord {
   realMedian?: number | null;
   average: number | null;
   unemployment?: number | null;
+  d10ToD1Ratio?: number | null;
+  hdbAvgPrice?: number | null;
+  hdbPriceToIncome?: number | null;
   hdb1_2?: number | null;
   hdb3?: number | null;
   hdb4?: number | null;
@@ -50,9 +59,15 @@ interface CustomTooltipProps {
 
 interface IncomeDashboardProps {
   initialData: IncomeRecord[];
+  cpiBreakdown?: CpiCategoryPoint[];
+  cpiLatestMonth?: string;
 }
 
-export default function IncomeDashboard({ initialData }: IncomeDashboardProps) {
+export default function IncomeDashboard({
+  initialData,
+  cpiBreakdown = [],
+  cpiLatestMonth = '',
+}: IncomeDashboardProps) {
   const [timeRange, setTimeRange] = useState('all');
 
   const filteredData = useMemo(() => {
@@ -109,6 +124,36 @@ export default function IncomeDashboard({ initialData }: IncomeDashboardProps) {
     { name: '10th (Highest)', value: latestData.decile10 },
   ];
 
+  const handleExportCSV = () => {
+    const headers = [
+      'Year',
+      'Median Income',
+      'Real Median Income (2008 Base)',
+      'Average Income',
+      'Decile 1',
+      'Decile 10',
+      'D10/D1 Ratio',
+      'HDB Price-to-Income Ratio (Years)',
+    ];
+    const rows = initialData.map((r) => [
+      r.year,
+      r.median ?? '',
+      r.realMedian ?? '',
+      r.average ?? '',
+      r.decile1 ?? '',
+      r.decile10 ?? '',
+      r.d10ToD1Ratio ?? '',
+      r.hdbPriceToIncome ?? '',
+    ]);
+    const csv = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
+    const link = document.createElement('a');
+    link.setAttribute('href', encodeURI(csv));
+    link.setAttribute('download', 'singapore_household_income_affordability.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <div className="min-h-screen font-sans pb-12 bg-[#FBF9F5]">
       {/* Standardized Navbar */}
@@ -136,15 +181,15 @@ export default function IncomeDashboard({ initialData }: IncomeDashboardProps) {
           <div>
             <div className="flex items-center gap-3.5 mb-4 flex-wrap">
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-serif text-[#243324] tracking-tight">
-                Household Income &amp; Distribution
+                Household Income &amp; Cost of Living
               </h1>
               <DataSourcePopover source={DATA_SOURCES.income} />
             </div>
             <p className="text-lg md:text-xl text-[#243324]/70 max-w-3xl font-sans leading-relaxed">
-              Analyze Singapore&apos;s household earnings, compare median vs average income, and observe the income gap across different deciles over the past 20+ years.
+              Analyze Singapore&apos;s household earnings, real purchasing power, D10/D1 inequality ratio, HDB housing affordability, and CPI inflation drivers.
             </p>
           </div>
-          <div className="flex-shrink-0">
+          <div className="flex items-center gap-3 flex-shrink-0">
             <Select value={timeRange} onValueChange={(val) => val && setTimeRange(val)}>
               <SelectTrigger className="w-[180px] bg-white border-[#243324]/20">
                 <SelectValue placeholder="Select timeframe">
@@ -157,6 +202,14 @@ export default function IncomeDashboard({ initialData }: IncomeDashboardProps) {
                 <SelectItem value="last10">Last 10 Years</SelectItem>
               </SelectContent>
             </Select>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium bg-[#243324] text-[#FBF9F5] hover:bg-[#3B4D36] transition-colors shadow-sm"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">CSV</span>
+            </button>
           </div>
         </div>
 
@@ -315,6 +368,166 @@ export default function IncomeDashboard({ initialData }: IncomeDashboardProps) {
               </div>
             </CardContent>
           </Card>
+
+          {/* D10/D1 Inequality Ratio Over Time */}
+          <Card className="bg-white border-[#243324]/10 shadow-sm">
+            <CardHeader className="pb-4">
+              <CardTitle className="font-serif text-2xl text-[#243324]">
+                D10 / D1 Inequality Ratio
+              </CardTitle>
+              <CardDescription className="text-sm sm:text-base text-[#243324]/70 font-sans">
+                How many times more the Top 10% earns compared to the Bottom 10% (lower indicates narrowing wage inequality).
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="h-[300px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={filteredData.filter((d) => d.d10ToD1Ratio !== null && d.d10ToD1Ratio !== undefined)}
+                    margin={{ top: 20, right: 24, left: 10, bottom: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#243324" opacity={0.1} vertical={false} />
+                    <XAxis dataKey="year" tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }} tickLine={false} axisLine={false} />
+                    <YAxis
+                      domain={['auto', 'auto']}
+                      tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v: number) => `${v}x`}
+                    />
+                    <RechartsTooltip
+                      contentStyle={{ backgroundColor: '#FBF9F5', borderColor: 'rgba(36,51,36,0.15)', borderRadius: '8px', fontSize: '12px' }}
+                      formatter={(v: unknown) => [`${Number(v).toFixed(1)}x`, 'Top 10% / Bottom 10%']}
+                    />
+                    <Line
+                      type="monotone"
+                      name="D10 / D1 Ratio"
+                      dataKey="d10ToD1Ratio"
+                      stroke="#b84a39"
+                      strokeWidth={2.5}
+                      dot={{ r: 3, fill: '#b84a39' }}
+                      activeDot={{ r: 6 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Cross-Domain HDB Price-to-Annual Income Affordability Ratio */}
+          <Card className="bg-white border-[#243324]/10 shadow-sm">
+            <CardHeader className="pb-4">
+              <CardTitle className="font-serif text-2xl text-[#243324]">
+                HDB Housing Affordability Ratio
+              </CardTitle>
+              <CardDescription className="text-sm sm:text-base text-[#243324]/70 font-sans">
+                Average HDB resale price divided by annual median household income (years of income required; lower = more affordable).
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="h-[300px] w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={filteredData.filter((d) => d.hdbPriceToIncome !== null && d.hdbPriceToIncome !== undefined)}
+                    margin={{ top: 20, right: 24, left: 10, bottom: 16 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#243324" opacity={0.1} vertical={false} />
+                    <XAxis dataKey="year" tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }} tickLine={false} axisLine={false} />
+                    <YAxis
+                      domain={[2, 'auto']}
+                      tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v: number) => `${v} yrs`}
+                    />
+                    <ReferenceLine
+                      y={5}
+                      stroke="#d97706"
+                      strokeDasharray="4 4"
+                      label={{ value: '5.0x Benchmark', position: 'insideTopRight', fill: '#b45309', fontSize: 10 }}
+                    />
+                    <RechartsTooltip
+                      contentStyle={{ backgroundColor: '#FBF9F5', borderColor: 'rgba(36,51,36,0.15)', borderRadius: '8px', fontSize: '12px' }}
+                      formatter={(v: unknown) => [`${Number(v).toFixed(2)} years of median income`, 'HDB Price / Annual Income']}
+                    />
+                    <Line
+                      type="monotone"
+                      name="Price-to-Income Ratio"
+                      dataKey="hdbPriceToIncome"
+                      stroke="#243324"
+                      strokeWidth={2.5}
+                      dot={{ r: 3, fill: '#243324' }}
+                      activeDot={{ r: 6 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* 2024-Base CPI Inflation Breakdown by Category */}
+          {cpiBreakdown.length > 0 && (
+            <Card className="bg-white border-[#243324]/10 shadow-sm col-span-1 lg:col-span-2">
+              <CardHeader className="pb-4">
+                <CardTitle className="font-serif text-2xl text-[#243324]">
+                  What&apos;s Driving Inflation? CPI Breakdown ({cpiLatestMonth})
+                </CardTitle>
+                <CardDescription className="text-sm sm:text-base text-[#243324]/70 font-sans">
+                  Year-on-year % change across major household spending baskets from SingStat&apos;s 2024-Base Consumer Price Index.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <div className="h-[320px] w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart
+                      data={cpiBreakdown}
+                      layout="vertical"
+                      margin={{ top: 10, right: 32, left: 20, bottom: 10 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#243324" opacity={0.1} />
+                      <XAxis
+                        type="number"
+                        tick={{ fill: '#243324', opacity: 0.7, fontSize: 12 }}
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(v: number) => `${v > 0 ? '+' : ''}${v}%`}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="category"
+                        width={175}
+                        tick={{ fill: '#243324', opacity: 0.85, fontSize: 12 }}
+                        tickLine={false}
+                        axisLine={false}
+                      />
+                      <ReferenceLine x={0} stroke="#243324" strokeOpacity={0.35} />
+                      <RechartsTooltip
+                        contentStyle={{ backgroundColor: '#FBF9F5', borderColor: 'rgba(36,51,36,0.15)', borderRadius: '8px', fontSize: '12px' }}
+                        formatter={(v: unknown) => {
+                          const num = Number(v);
+                          return [`${num > 0 ? '+' : ''}${num.toFixed(2)}% YoY`, 'CPI Change'];
+                        }}
+                      />
+                      <Bar dataKey="yoyPct" name="YoY Inflation" radius={[0, 4, 4, 0]}>
+                        {cpiBreakdown.map((entry) => (
+                          <Cell
+                            key={entry.category}
+                            fill={
+                              entry.category === 'All Items'
+                                ? '#243324'
+                                : entry.yoyPct > 0
+                                ? '#c45d4a'
+                                : '#10b981'
+                            }
+                          />
+                        ))}
+                      </Bar>
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
 
         </div>
