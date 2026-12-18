@@ -40,40 +40,81 @@ export interface DataGovFetchOptions {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// In-flight deduplication so parallel callers requesting the same URL share one fetch.
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+// Without an API key, data.gov.sg enforces tight burst limits (~3-4 req/sec).
+// Serialize bursts gently so cold-start pages never trigger HTTP 429 storms.
+let paceChain: Promise<void> = Promise.resolve();
+let lastUnauthRequestAt = 0;
+const UNAUTH_MIN_INTERVAL_MS = 260;
+
+async function waitForRateSlot(): Promise<void> {
+  if (process.env.DATAGOV_API_KEY?.trim()) return;
+  let release!: () => void;
+  const prev = paceChain;
+  paceChain = new Promise<void>((r) => {
+    release = r;
+  });
+  await prev;
+  const elapsed = Date.now() - lastUnauthRequestAt;
+  if (elapsed < UNAUTH_MIN_INTERVAL_MS) {
+    await sleep(UNAUTH_MIN_INTERVAL_MS - elapsed);
+  }
+  lastUnauthRequestAt = Date.now();
+  release();
+}
+
 /**
  * Fetch JSON from any data.gov.sg endpoint. Returns `null` on failure instead
  * of throwing, so callers can render graceful fallbacks.
  */
 export async function dataGovFetchJson<T = unknown>(
   url: string,
-  { revalidate = REVALIDATE.hourly, timeoutMs = 10_000, retries = 2, noStore = false }: DataGovFetchOptions = {}
+  { revalidate = REVALIDATE.hourly, timeoutMs = 10_000, retries = 3, noStore = false }: DataGovFetchOptions = {}
 ): Promise<T | null> {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(url, {
-        headers: dataGovHeaders(),
-        signal: AbortSignal.timeout(timeoutMs),
-        ...(noStore ? { cache: 'no-store' as const } : { next: { revalidate } }),
-      });
-
-      if (res.ok) return (await res.json()) as T;
-
-      const retryable = res.status === 429 || res.status >= 500;
-      if (!retryable || attempt === retries) {
-        console.warn(`[data.gov.sg] ${res.status} for ${url}`);
-        return null;
-      }
-      const retryAfter = Number(res.headers.get('retry-after'));
-      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * 2 ** attempt);
-    } catch (err) {
-      if (attempt === retries) {
-        console.warn(`[data.gov.sg] request failed for ${url}:`, err);
-        return null;
-      }
-      await sleep(500 * 2 ** attempt);
-    }
+  const existing = inFlightRequests.get(url);
+  if (existing) {
+    return (await existing) as T | null;
   }
-  return null;
+
+  const run = (async (): Promise<T | null> => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        await waitForRateSlot();
+        const res = await fetch(url, {
+          headers: dataGovHeaders(),
+          signal: AbortSignal.timeout(timeoutMs),
+          ...(noStore ? { cache: 'no-store' as const } : { next: { revalidate } }),
+        });
+
+        if (res.ok) return (await res.json()) as T;
+
+        const retryable = res.status === 429 || res.status >= 500;
+        if (!retryable || attempt === retries) {
+          console.warn(`[data.gov.sg] ${res.status} for ${url}`);
+          return null;
+        }
+        const retryAfter = Number(res.headers.get('retry-after'));
+        const baseDelay = res.status === 429 ? 1100 * (attempt + 1) : 500 * 2 ** attempt;
+        await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : baseDelay);
+      } catch (err) {
+        if (attempt === retries) {
+          console.warn(`[data.gov.sg] request failed for ${url}:`, err);
+          return null;
+        }
+        await sleep(500 * 2 ** attempt);
+      }
+    }
+    return null;
+  })();
+
+  inFlightRequests.set(url, run);
+  try {
+    return await run;
+  } finally {
+    inFlightRequests.delete(url);
+  }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
